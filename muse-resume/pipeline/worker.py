@@ -164,12 +164,14 @@ def main():
                     if key not in done:
                         pending.append(key)
     workers = max(1, args.workers)
-    window = max(args.window, workers)
+    window = max(args.window, workers if workers == 1 else workers + 2)
     print(f'pending_tasks={len(pending)} done={tasks_done} '
           f'window={window} workers={workers} sub_timeout={args.sub_timeout}',
           flush=True)
     subtasks_run = 0
-    active = []
+    active = []        # keys currently admitted into the active window
+    ready_queue = []   # active keys idle and ready to run their next subtask
+    in_flight = {}     # Future -> key
 
     def _run_one(key):
         case, t, delta, L = key
@@ -182,34 +184,45 @@ def main():
         except Exception as e:
             return key, 'error', None, e
 
+    def _refill_active():
+        while pending and len(active) < window:
+            # B-delta0 shares Q enumeration with A-delta1 (same t,L):
+            # don't activate it until its twin completes (qcache hit),
+            # else both enumerate the same Q set concurrently.
+            nxt = None
+            for i, k in enumerate(pending):
+                twin = ('A', k[1], 1, k[3])
+                if k[0] == 'B' and k[2] == 0 and \
+                        (twin in active or twin in pending):
+                    continue
+                nxt = pending.pop(i); break
+            if nxt is None:
+                break
+            active.append(nxt)
+            ready_queue.append(nxt)
+
+    stop_requested = False
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-        while pending or active:
-            while pending and len(active) < window:
-                # B-delta0 shares Q enumeration with A-delta1 (same t,L):
-                # don't activate it until its twin completes (qcache hit),
-                # else both enumerate the same Q set concurrently.
-                nxt = None
-                for i, k in enumerate(pending):
-                    twin = ('A', k[1], 1, k[3])
-                    if k[0] == 'B' and k[2] == 0 and \
-                            (twin in active or twin in pending):
-                        continue
-                    nxt = pending.pop(i); break
-                if nxt is None:
-                    break
-                active.append(nxt)
-            batch = list(active)
-            write_progress(f'stage2_parallel_{len(batch)}',
+        while pending or active or in_flight:
+            if not stop_requested:
+                _refill_active()
+                # Continuous work-stealing dispatch: keep all workers busy with
+                # distinct active keys without waiting for slow stragglers!
+                while len(in_flight) < workers and ready_queue:
+                    k = ready_queue.pop(0)
+                    in_flight[ex.submit(_run_one, k)] = k
+            if not in_flight:
+                break
+            write_progress(f'stage2_parallel_{len(in_flight)}',
                            time.time() - t0, tasks_done, 0,
                            total_candidates,
-                           f'workers={workers} active={batch}\n')
-            if workers == 1:
-                results_iter = (_run_one(k) for k in batch)
-            else:
-                futs = [ex.submit(_run_one, k) for k in batch]
-                results_iter = (f.result() for f in concurrent.futures.as_completed(futs))
-            stop_after_batch = False
-            for key, status, state, err in results_iter:
+                           f'workers={workers} in_flight={list(in_flight.values())}\n')
+            done_futs, _ = concurrent.futures.wait(
+                in_flight.keys(), return_when=concurrent.futures.FIRST_COMPLETED
+            )
+            for fut in done_futs:
+                in_flight.pop(fut, None)
+                key, status, state, err = fut.result()
                 case, t, delta, L = key
                 if status == 'error':
                     print(key, 'ERROR (task left pending, continuing):',
@@ -240,11 +253,12 @@ def main():
                         cleanup_qcache(t, L, ceiling(case, t, delta, L, trace_k=trace_k))
                     print(key, 'COMPLETE Q', r['Q_count'], 'surv',
                           len(r['survivors']), r['stderr'], flush=True)
+                else:
+                    # Round-robin: return unfinished key to back of ready queue
+                    ready_queue.append(key)
                 if args.max_subtasks and subtasks_run >= args.max_subtasks:
-                    stop_after_batch = True
-                    if workers == 1:
-                        break
-            if stop_after_batch:
+                    stop_requested = True
+            if stop_requested and not in_flight:
                 write_progress('pipeline_paused_max_subtasks',
                                time.time() - t0, tasks_done, 0,
                                total_candidates,
