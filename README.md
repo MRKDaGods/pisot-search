@@ -33,12 +33,22 @@ All existing ledger completions (`stage2_results.jsonl`, `stage2_checkpoint/spli
 
 ### Recommended Launch Commands
 
-- **Half-dimension unit pipeline (multi-core):**
+- **Half-dimension unit pipeline (multi-core, single machine or sharded across laptop + MUSE):**
   ```bash
+  # Single machine:
   cd muse-resume/pipeline
-  python3 worker.py --t-max 17 --caps-mode certified --workers 8 --window 8 --sub-timeout 120
+  python3 worker.py --t-max 17 --caps-mode certified --workers 4 --window 4 --sub-timeout 120
+
+  # Weighted 2/3 + 1/3 sharded split across laptop (4-6 workers) + MUSE (2 workers):
+  # On laptop (takes ~67% of tasks, A1/B0 twins kept paired):
+  python3 worker.py --t-max 17 --caps-mode certified --workers 4 --window 4 --shard 0,1/3 --sub-timeout 120
+  # On MUSE (takes remaining ~33% of tasks, zero overlap):
+  python3 worker.py --t-max 17 --caps-mode certified --workers 2 --window 4 --shard 2/3 --sub-timeout 120
+
+  # Merge results afterward (atomic, deduplicated, verifies survivor agreement):
+  python3 merge_results.py -o stage2_results.jsonl laptop_results.jsonl muse_results.jsonl
   ```
-  (Use `--caps-mode weaker` for the conservative cap table; scale `--workers` and `--window` to match your available EPYC cores.)
+  (Use `--caps-mode weaker` for the conservative cap table; `--shard` also accepts `0/2` & `1/2` for a 50/50 split.)
 
 - **Factor-branching for high-$t$ ($t \ge 10$) tasks:**
   ```bash

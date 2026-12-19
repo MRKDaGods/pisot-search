@@ -18,7 +18,7 @@ L caps modes (--caps-mode):
   large   CONDITIONAL legacy: L<=16 A / L<=19 B (unverified)
 --assume-large-L-caps kept as alias for --caps-mode large.
 """
-import argparse, concurrent.futures, json, os, time
+import argparse, concurrent.futures, hashlib, json, os, time
 import stage2
 from stage1 import A_poly, write_progress
 from stage2 import (run_case, amgm_filter, ceiling, degree_d,
@@ -27,6 +27,35 @@ from stage2 import (run_case, amgm_filter, ceiling, degree_d,
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(BASE, 'stage2_results.jsonl')
+
+
+def parse_shard_spec(spec):
+    """Parse shard spec '0/2', '1/2', or weighted '0,1/3' -> (set_of_indices, total)."""
+    if not spec:
+        return None, 1
+    if '/' not in spec:
+        raise ValueError(f'Invalid --shard {spec!r}: expected I/N or I,J/N (e.g. 0,1/3)')
+    lhs, rhs = spec.split('/', 1)
+    total = int(rhs)
+    if total < 1:
+        raise ValueError(f'Invalid --shard total {total}: must be >= 1')
+    indices = set()
+    for part in lhs.split(','):
+        idx = int(part.strip())
+        if not (0 <= idx < total):
+            raise ValueError(f'Shard index {idx} out of range [0, {total - 1}]')
+        indices.add(idx)
+    if not indices:
+        raise ValueError(f'Empty shard indices in {spec!r}')
+    return indices, total
+
+
+def shard_bucket(case, t, delta, L, total):
+    """Deterministic, resume-invariant shard bucket in [0, total-1].
+    Keeps A1 and B0 twins in the exact same bucket so B0 always hits A1's qcache."""
+    tag = 'A1B0' if (case == 'A' and delta == 1) or (case == 'B' and delta == 0) else f'{case}{delta}'
+    h = hashlib.sha256(f'{t}:{L}:{tag}'.encode()).hexdigest()[:8]
+    return int(h, 16) % total
 
 def main():
     ap = argparse.ArgumentParser()
@@ -51,19 +80,27 @@ def main():
                     default=int(os.environ.get('PIPELINE_WORKERS', '1')),
                     help='parallel worker threads running distinct active '
                          'subtasks concurrently (default 1 or PIPELINE_WORKERS)')
+    ap.add_argument('--shard', type=str, default='',
+                    help='disjoint shard spec I/N or I,J/N (e.g. 0,1/3 on laptop '
+                         'and 2/3 on MUSE); deterministic & keeps A1/B0 twins paired')
+    ap.add_argument('--results-file', type=str, default='',
+                    help='override output JSONL results path (optional)')
     ap.add_argument('--max-subtasks', type=int, default=0,
                     help='stop after N subtasks (0=run to completion; '
                          'for bounded tests)')
     args = ap.parse_args()
+    shard_indices, shard_total = parse_shard_spec(args.shard)
     trace_k = args.trace_k
     d_max = args.d_max or (37 if trace_k == 2 else (15 if trace_k == 1 else 37))
     t_max = args.t_max or (17 if trace_k == 2 else (7 if trace_k == 1 else 17))
     if trace_k != 2:
         # Isolate non-trace-2 runs (e.g., trace -1 benchmark) from trace -2 ledgers/checkpoints!
-        results_path = os.path.join(BASE, f'stage2_results_tr{trace_k}.jsonl')
+        import stage1
+        results_path = args.results_file or os.path.join(BASE, f'stage2_results_tr{trace_k}.jsonl')
         stage2.CKPT_DIR = os.path.join(BASE, f'stage2_checkpoint_tr{trace_k}')
+        stage1.PROGRESS = os.path.join(BASE, f'progress_pipeline_tr{trace_k}.txt')
     else:
-        results_path = RESULTS
+        results_path = args.results_file or RESULTS
     t0 = time.time()
     # Stage A exact check
     if trace_k == 2:
@@ -104,7 +141,8 @@ def main():
         for dmax,ca,cb in table:
             if d <= dmax: return ca if case=='A' else cb
         return 60
-    print(f'trace_k={trace_k} d_max={d_max} t_max={t_max} caps_mode={caps_mode}', flush=True)
+    print(f'trace_k={trace_k} d_max={d_max} t_max={t_max} caps_mode={caps_mode} '
+          f'shard={args.shard or "all"}', flush=True)
     tasks_done = len(done)
     total_candidates = 0
     # Task order (t, L, case, delta): A-delta1 immediately precedes its
@@ -118,6 +156,9 @@ def main():
                         continue
                     if ceiling(case, t, delta, L, trace_k=trace_k) <= 0 or \
                             degree_d(case, t, delta) > d_max:
+                        continue
+                    if shard_indices is not None and \
+                            shard_bucket(case, t, delta, L, shard_total) not in shard_indices:
                         continue
                     key = (case, t, delta, L)
                     if key not in done:

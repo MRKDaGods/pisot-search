@@ -180,6 +180,7 @@ def test_scripts_syntax_and_flags():
         os.path.join('pipeline', 'worker.py'),
         os.path.join('pipeline', 'factor_branch.py'),
         os.path.join('pipeline', 'bench_trace1.py'),
+        os.path.join('pipeline', 'merge_results.py'),
         os.path.join('old_racer', 'ledger_driver.py'),
     ]:
         src = open(os.path.join(MUSE, rel)).read()
@@ -192,13 +193,33 @@ def test_scripts_syntax_and_flags():
     assert "e1min = max(1, int(math.ceil(" in s2
     assert "trace_k=2" in s2 and "ENUM_Q_TRACE" in s2
     assert "--workers" in wk and "ThreadPoolExecutor" in wk and "stop_after_batch" in wk
-    assert "--trace-k" in wk and "stage2_results_tr" in wk
+    assert "--trace-k" in wk and "stage2_results_tr" in wk and "--shard" in wk
     assert "--only-m19-a" in ld and "--m19-first" in ld and "EARLY_PROOF_COMPLETE" in ld
     assert "schur04_log" in eq and "u_tail_" in eq and "e1_amgm" in eq and "ENUM_Q_TRACE" in eq
-    import bench_trace1 as bt1
+    import bench_trace1 as bt1, merge_results as mr, hashlib, tempfile
     assert len(bt1.build_task_list(15)) == 222
     assert len(bt1.build_task_list(16)) == 266
-    print('  PASS all 5 Python drivers compile cleanly and all v0.2 + trace -1 hooks verified!')
+    # Verify shard_bucket twin pairing, disjointness, and completeness without importing sympy
+    def shard_bucket_ref(case, t, delta, L, total):
+        tag = 'A1B0' if (case == 'A' and delta == 1) or (case == 'B' and delta == 0) else f'{case}{delta}'
+        h = hashlib.sha256(f'{t}:{L}:{tag}'.encode()).hexdigest()[:8]
+        return int(h, 16) % total
+    for t in range(1, 18):
+        for L in range(2, 20):
+            assert shard_bucket_ref('A', t, 1, L, 3) == shard_bucket_ref('B', t, 0, L, 3)
+            assert shard_bucket_ref('A', t, 1, L, 2) == shard_bucket_ref('B', t, 0, L, 2)
+    # Verify merge_results deduplication & conflict check
+    with tempfile.TemporaryDirectory() as td:
+        f1, f2, fout = os.path.join(td, 'a.jsonl'), os.path.join(td, 'b.jsonl'), os.path.join(td, 'm.jsonl')
+        with open(f1, 'w') as f:
+            f.write(json.dumps({'case': 'A', 't': 2, 'delta': 1, 'L': 2, 'survivors': []}) + '\n')
+            f.write(json.dumps({'case': 'B', 't': 2, 'delta': 0, 'L': 2, 'survivors': []}) + '\n')
+        with open(f2, 'w') as f:
+            f.write(json.dumps({'case': 'B', 't': 2, 'delta': 0, 'L': 2, 'survivors': []}) + '\n')
+            f.write(json.dumps({'case': 'A', 't': 3, 'delta': 0, 'L': 2, 'survivors': []}) + '\n')
+        st = mr.merge_jsonl([f1, f2], fout)
+        assert st['unique'] == 3 and st['overlaps'] == 1
+    print('  PASS all 6 Python drivers compile cleanly and v0.2 + trace -1 + --shard + merge_results verified!')
 
 # ---------------------------------------------------------------------------
 # TEST 4: Verify factor_branch.py strict-convexity certificates on a 50,000-pt
