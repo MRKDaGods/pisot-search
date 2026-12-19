@@ -16,7 +16,7 @@ To keep proved results strictly separate from drafts and conjectures:
   $$P_1(z) = z^{16} + z^{15} - z^{14} - 4z^{13} - 6z^{12} - 7z^{11} - 7z^{10} - 7z^9 - 6z^8 - 4z^7 - 2z^6 - z^5 + z^3 + 2z^2 + 2z + 1$$
   ($\beta_1 \approx 2.015560585586$, largest interior conjugate modulus $\approx 0.990889$, $P_1^*(z) - P_1(z) = z(z-1)[2][3][5][7]$).
 - **Unit-case degree $\le 16$ certificate attached (`certificates/trace1_d16_certificate.json`):** Regenerated with our current `v0.3` pipeline (`cluster/generate_certificates.py`), unconditionally sweeping all **290** trace −1 unit tasks ($L \ge 1, d \le 16$; 244/244 `RAW`-vs-`OPT` parity verified, 0 mismatches): 804/805 AM-GM simplices certify empty via `stage1_lll.py` and **exactly 1 unique trace −1 Pisot unit** is recovered — $P_1(z)$. (Earlier exhaustive enumeration also reported uniqueness at $d = 16$; non-units $|c_0| \ge 2$ at $d = 16$ are outside this unit-pipeline certificate.)
-- **Partial trace −2 certificate attached (`certificates/trace2_partial_certificate.json`):** Compact 21 KB JSON summarizing all 375 completed trace −2 tasks, 9 active checkpoints (5.13B nodes), SHA-256 hashes, and exact Stage-1 LLL empty-simplex certificates for all 31/31 AM-GM survivors (explicitly marked partial/unit-only/conditional).
+- **Partial trace −2 certificate attached (`certificates/trace2_partial_certificate.json`):** Compact 21 KB JSON summarizing all 376 completed trace −2 tasks (`t <= 9` 100% complete), 8 active `t = 10` checkpoints (4.78B nodes), SHA-256 hashes, and exact Stage-1 LLL empty-simplex certificates for all 31/31 AM-GM survivors (explicitly marked partial/unit-only/conditional).
 - **Proof draft (awaiting independent review):** [`docs/Pisot-prime-family-proof.md`](Pisot-prime-family-proof.md) gives an induction claiming that $P_{k+1} = [p_{2k+3}][p_{2k+4}]P_k - z A_k [p_{2k+3}+p_{2k+4}]$ is an irreducible Pisot unit of trace $-k$ and degree $d_k = 3 + \sum_{j=1}^{2k+2}(p_j - 1)$ for every $k \ge 1$ ($d_2 = 38$, $d_3 = 72$, $d_4 = 122$, $\dots$). If verified, this proves only the *upper bound* $D(k) \le d_k$.
 - **Open conjecture:** Minimality $D(k) = d_k$ is **open for every $k \ge 2$**. Moreover, the current `v0.3` trace −2 scan covers **units ($|c_0|=1$) only**, uses `double` arithmetic in `enum_q.c` (exploration-grade, not yet ball-arithmetic certified), and relies on `caps_mode=certified` LP caps from `analysis/subagent1_cap_lp.py` (awaiting independent verification).
 
@@ -49,7 +49,7 @@ subject to:
 
 - **Empirical growth:** Tree size grows **~25–30× per increment of $t$**.
 - At $t \le 8$: completely solved (161/161 tasks, 0 survivors).
-- At $t = 9$: 25/26 tasks done (~$10^8$–$10^9$ nodes per hard task); 29 survivors, all certified empty.
+- At $t = 9$: **100% complete** (26/26 tasks, ~$10^8$–$10^9$ nodes per hard task); 29 AM-GM survivors, all certified empty.
 - At $t = 10$: individual tasks (`A10 d0 L4`, `B10 d1 L2`, etc.) require **$10^9$–$10^{10}$ nodes** (~4.8B nodes already explored across 8 active tasks).
 - At $t = 13 \dots 17$: naive extrapolation is $10^{13}$–$10^{21}$ nodes — **exponentially out of reach without stronger in-tree pruning or a structural reformulation**.
 

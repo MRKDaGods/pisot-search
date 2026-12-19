@@ -1,6 +1,5 @@
-stage=stage2_parallel_4
-elapsed_sec=13
-boxes_visited=372
+stage=pipeline_done
+elapsed_sec=4
+boxes_visited=376
 lattice_points=0
 candidates=0
-workers=4 in_flight=[('B', 9, 1, 2), ('B', 9, 1, 6), ('B', 9, 0, 7), ('B', 9, 0, 8)]

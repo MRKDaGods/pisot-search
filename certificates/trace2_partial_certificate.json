@@ -1,10 +1,10 @@
 {
   "certificate_type": "trace_minus_2_partial_completion",
-  "generated_utc": "2026-12-19T22:39:45Z",
+  "generated_utc": "2026-12-19T22:47:42Z",
   "git_commit": "38593a4",
   "enum_q_c_sha256": "53c463fa46bd6e5d448c7251a57f8f52fe85840d087bad3172807101ccfffe22",
   "stage1_lll_py_sha256": "a6738d9fc0a1745cd900e1b002f41d2787368d169c1f078a47b6f8c02e56330f",
-  "stage2_results_jsonl_sha256": "9feb143672439666e78158b7836e18953cf4051cdf2c71801948e8269f8e697d",
+  "stage2_results_jsonl_sha256": "8d53921f29a796e24476db7e8a05866545633d00ae8d1ca711b5abf2b4da21e7",
   "scope": {
     "trace": -2,
     "target_degrees": "d <= 37 (testing conjecture D(2) = 38)",
@@ -12,16 +12,16 @@
     "L_caps_mode": "certified (conditional on analysis/subagent1_cap_lp.py strict-convexity Smyth LP + mod-2 resultant bounds)",
     "status": "PARTIAL / INCOMPLETE",
     "caveats": [
-      "Incomplete search: t <= 8 is 100% complete (161/161), t = 9 is 25/26 complete (B9 d1 L6 at 67.3%), t = 10 is 4/33 complete (+8 in progress), t = 11..17 not started.",
+      "Incomplete search: t <= 9 is 100% complete (187/187 tasks: 161 for t<=8 + 26 for t=9), t = 10 is 4/33 complete (+8 in progress), t = 11..17 not started.",
       "Covers units (|c0| = 1) only; non-units (|c0| >= 2) are a separate branch (branch_b.py / analysis/subagent3_nonunit.py).",
       "L-caps are conditional on independent verification of analysis/subagent1_cap_lp.py.",
       "Stage-2 enum_q.c uses IEEE-754 double arithmetic with conservative margins (exploration-grade, not ball-arithmetic certified)."
     ]
   },
   "summary": {
-    "completed_tasks_total": 375,
-    "active_checkpoints_total": 9,
-    "active_checkpoint_nodes_total": 5132225138,
+    "completed_tasks_total": 376,
+    "active_checkpoints_total": 8,
+    "active_checkpoint_nodes_total": 4782201816,
     "amgm_survivors_total": 31,
     "amgm_survivors_certified_empty": 31,
     "valid_pisot_units_found": 0,
@@ -95,8 +95,8 @@
     "9": {
       "degrees": "20-22",
       "expected_tasks": 26,
-      "completed_tasks": 25,
-      "in_progress_tasks": 1,
+      "completed_tasks": 26,
+      "in_progress_tasks": 0,
       "not_started_tasks": 0,
       "amgm_survivors_completed": 29,
       "amgm_survivors_in_progress": 0
@@ -238,19 +238,6 @@
       "subtasks_total": 369,
       "pct_complete": 6.5,
       "nodes_explored": 585089979,
-      "amgm_survivors": 0
-    },
-    {
-      "task": "B9_d1_L6",
-      "case": "B",
-      "t": 9,
-      "delta": 1,
-      "L": 6,
-      "d": 21,
-      "subtasks_done": 239,
-      "subtasks_total": 355,
-      "pct_complete": 67.3,
-      "nodes_explored": 350023322,
       "amgm_survivors": 0
     },
     {

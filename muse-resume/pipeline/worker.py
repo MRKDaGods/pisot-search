@@ -23,7 +23,9 @@ import stage2
 from stage1 import A_poly, write_progress
 from stage2 import (run_case, amgm_filter, ceiling, degree_d,
                     cleanup_qcache, process_one_subtask, split_result,
-                    cleanup_split, load_or_init_split, EnumTimeout)
+                    cleanup_split, load_or_init_split, EnumTimeout,
+                    run_spec_isolated, apply_spec_outcome, _qcache_path,
+                    _save_split, filter_lines)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(BASE, 'stage2_results.jsonl')
@@ -63,8 +65,10 @@ def main():
                     help='negative trace k (default 2 for trace -2; use 1 for trace -1 benchmark)')
     ap.add_argument('--d-max', type=int, default=0,
                     help='max polynomial degree d to search (0=auto: 37 for trace -2, 15 for trace -1)')
+    ap.add_argument('--t-min', type=int, default=1,
+                    help='min half-degree t to search (default 1)')
     ap.add_argument('--t-max', type=int, default=0,
-                    help='max half-degree t (0=auto: 17 for trace -2, 7 for trace -1)')
+                    help='max half-degree t to search (0=auto: 17 for trace -2, 7 for trace -1)')
     ap.add_argument('--assume-large-L-caps', action='store_true')
     ap.add_argument('--caps-mode', choices=['none','claimed','certified','weaker','large'],
                     default='none')
@@ -92,6 +96,7 @@ def main():
     shard_indices, shard_total = parse_shard_spec(args.shard)
     trace_k = args.trace_k
     d_max = args.d_max or (37 if trace_k == 2 else (15 if trace_k == 1 else 37))
+    t_min = max(1, args.t_min)
     t_max = args.t_max or (17 if trace_k == 2 else (7 if trace_k == 1 else 17))
     if trace_k != 2:
         # Isolate non-trace-2 runs (e.g., trace -1 benchmark) from trace -2 ledgers/checkpoints!
@@ -141,14 +146,14 @@ def main():
         for dmax,ca,cb in table:
             if d <= dmax: return ca if case=='A' else cb
         return 60
-    print(f'trace_k={trace_k} d_max={d_max} t_max={t_max} caps_mode={caps_mode} '
+    print(f'trace_k={trace_k} d_max={d_max} t_range=[{t_min},{t_max}] caps_mode={caps_mode} '
           f'shard={args.shard or "all"}', flush=True)
     tasks_done = len(done)
     total_candidates = 0
     # Task order (t, L, case, delta): A-delta1 immediately precedes its
     # B-delta0 qcache twin; different cases/L interleave in the window.
     pending = []
-    for t in range(1, t_max + 1):
+    for t in range(t_min, t_max + 1):
         for L in range(2, 61):
             for case in 'AB':
                 for delta in (0, 1):
@@ -170,19 +175,28 @@ def main():
           flush=True)
     subtasks_run = 0
     active = []        # keys currently admitted into the active window
-    ready_queue = []   # active keys idle and ready to run their next subtask
-    in_flight = {}     # Future -> key
+    states = {}        # key -> loaded split state dict
+    in_flight_specs = {}  # key -> set of json-encoded specs currently running
+    in_flight = {}     # Future -> (key, kind, spec_json)
+    rr_idx = 0
 
-    def _run_one(key):
+    def _finish_task(key, state):
+        nonlocal tasks_done, total_candidates
         case, t, delta, L = key
-        try:
-            status, state = process_one_subtask(
-                case, t, delta, L, sub_timeout=args.sub_timeout, trace_k=trace_k)
-            return key, status, state, None
-        except EnumTimeout as e:
-            return key, 'enum_timeout', load_or_init_split(case, t, delta, L, trace_k=trace_k), e
-        except Exception as e:
-            return key, 'error', None, e
+        r = split_result(state, trace_k=trace_k)
+        total_candidates += len(r['survivors'])
+        with open(results_path, 'a') as f:
+            f.write(json.dumps(r) + '\n'); f.flush()
+            os.fsync(f.fileno())
+        tasks_done += 1
+        active.remove(key)
+        states.pop(key, None)
+        in_flight_specs.pop(key, None)
+        cleanup_split(case, t, delta, L)
+        if not (case == 'A' and delta == 1):
+            cleanup_qcache(t, L, ceiling(case, t, delta, L, trace_k=trace_k))
+        print(key, 'COMPLETE Q', r['Q_count'], 'surv',
+              len(r['survivors']), r['stderr'], flush=True)
 
     def _refill_active():
         while pending and len(active) < window:
@@ -198,64 +212,115 @@ def main():
                 nxt = pending.pop(i); break
             if nxt is None:
                 break
+            case, t, delta, L = nxt
+            st = load_or_init_split(case, t, delta, L, trace_k=trace_k)
             active.append(nxt)
-            ready_queue.append(nxt)
+            states[nxt] = st
+            in_flight_specs[nxt] = set()
+
+    def _pick_next_spec():
+        nonlocal rr_idx
+        if not active:
+            return None
+        # Round-robin across active keys; if fewer active keys than workers,
+        # naturally dispatches multiple distinct specs from the same task!
+        n = len(active)
+        for offset in range(n):
+            k = active[(rr_idx + offset) % n]
+            st = states[k]
+            case, t, delta, L = k
+            # Check for A1/B0 qcache hit or already-complete state
+            ceil = ceiling(case, t, delta, L, trace_k=trace_k)
+            qp = _qcache_path(t, L, ceil)
+            if not in_flight_specs[k]:
+                if st['complete']:
+                    rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
+                    return k, 'finish', None
+                if st['subtasks_done'] == 0 and st['Q_count'] == 0 and \
+                        os.path.exists(qp) and not st.get('cache_checked'):
+                    rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
+                    return k, 'qcache', None
+                if not st['queue'] and st.get('pending_atomic'):
+                    st['atomic_round'] = st.get('atomic_round', 0) + 1
+                    st['queue'] = st['pending_atomic']
+                    st['pending_atomic'] = []
+                    _save_split(st)
+                if not st['queue'] and not st.get('pending_atomic'):
+                    st['complete'] = True
+                    _save_split(st)
+                    rr_idx = (rr_idx + offset + 1) % max(len(active), 1)
+                    return k, 'finish', None
+            # Find first spec in st['queue'] not already in flight
+            busy = in_flight_specs[k]
+            for sp in st['queue']:
+                sp_key = json.dumps(sp)
+                if sp_key not in busy:
+                    rr_idx = (rr_idx + offset + 1) % n
+                    return k, 'spec', (sp, sp_key)
+        return None
 
     stop_requested = False
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
         while pending or active or in_flight:
             if not stop_requested:
                 _refill_active()
-                # Continuous work-stealing dispatch: keep all workers busy with
-                # distinct active keys without waiting for slow stragglers!
-                while len(in_flight) < workers and ready_queue:
-                    k = ready_queue.pop(0)
-                    in_flight[ex.submit(_run_one, k)] = k
+                while len(in_flight) < workers:
+                    picked = _pick_next_spec()
+                    if picked is None:
+                        break
+                    k, kind, payload = picked
+                    case, t, delta, L = k
+                    st = states[k]
+                    if kind == 'finish':
+                        _finish_task(k, st)
+                        _refill_active()
+                        continue
+                    if kind == 'qcache':
+                        in_flight_specs[k].add('__qcache__')
+                        in_flight[ex.submit(
+                            process_one_subtask, case, t, delta, L,
+                            args.sub_timeout, trace_k
+                        )] = (k, 'qcache', '__qcache__')
+                    else:
+                        sp, sp_key = payload
+                        eff_timeout = args.sub_timeout * (2 ** min(st.get('atomic_round', 0), 4))
+                        in_flight_specs[k].add(sp_key)
+                        in_flight[ex.submit(
+                            run_spec_isolated, case, t, delta, L, sp,
+                            eff_timeout, trace_k
+                        )] = (k, 'spec', sp_key)
             if not in_flight:
                 break
             write_progress(f'stage2_parallel_{len(in_flight)}',
                            time.time() - t0, tasks_done, 0,
                            total_candidates,
-                           f'workers={workers} in_flight={list(in_flight.values())}\n')
+                           f'workers={workers} in_flight={[v[0] for v in in_flight.values()]}\n')
             done_futs, _ = concurrent.futures.wait(
                 in_flight.keys(), return_when=concurrent.futures.FIRST_COMPLETED
             )
             for fut in done_futs:
-                in_flight.pop(fut, None)
-                key, status, state, err = fut.result()
-                case, t, delta, L = key
-                if status == 'error':
-                    print(key, 'ERROR (task left pending, continuing):',
-                          repr(err), flush=True)
-                    active.remove(key)
-                    pending.append(key)
+                key, kind, sp_key = in_flight.pop(fut)
+                in_flight_specs[key].discard(sp_key)
+                try:
+                    res = fut.result()
+                except Exception as e:
+                    print(key, 'ERROR (subtask left queued, continuing):', repr(e), flush=True)
                     continue
-                if status == 'enum_timeout':
-                    print(key, 'EnumTimeout (recorded pending):', err,
-                          flush=True)
-                    status = 'split'
+                if kind == 'qcache':
+                    status, st = res
+                    states[key] = st
+                else:
+                    st = states[key]
+                    status, st = apply_spec_outcome(st, res, trace_k=trace_k)
+                    states[key] = st
                 subtasks_run += 1
                 print(key, status,
-                      f"queue={len(state['queue'])} "
-                      f"subtasks_done={state['subtasks_done']} "
-                      f"splits={state['splits']} Q={state['Q_count']} "
-                      f"surv={len(state['survivors'])}", flush=True)
-                if status in ('complete', 'cache_complete'):
-                    r = split_result(state, trace_k=trace_k)
-                    total_candidates += len(r['survivors'])
-                    with open(results_path, 'a') as f:
-                        f.write(json.dumps(r) + '\n'); f.flush()
-                        os.fsync(f.fileno())
-                    tasks_done += 1
-                    active.remove(key)
-                    cleanup_split(case, t, delta, L)
-                    if not (case == 'A' and delta == 1):
-                        cleanup_qcache(t, L, ceiling(case, t, delta, L, trace_k=trace_k))
-                    print(key, 'COMPLETE Q', r['Q_count'], 'surv',
-                          len(r['survivors']), r['stderr'], flush=True)
-                else:
-                    # Round-robin: return unfinished key to back of ready queue
-                    ready_queue.append(key)
+                      f"queue={len(st['queue'])} "
+                      f"subtasks_done={st['subtasks_done']} "
+                      f"splits={st['splits']} Q={st['Q_count']} "
+                      f"surv={len(st['survivors'])}", flush=True)
+                if st['complete'] and not in_flight_specs[key]:
+                    _finish_task(key, st)
                 if args.max_subtasks and subtasks_run >= args.max_subtasks:
                     stop_requested = True
             if stop_requested and not in_flight:

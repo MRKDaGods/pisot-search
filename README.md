@@ -12,7 +12,7 @@ To keep claims strictly separated:
 | **Uniqueness of $P_1(z)$ at degree 16 (trace −1)** | **Unit-case certificate attached (`certificates/trace1_d16_certificate.json`); non-unit $d=16$ separate** | Our current `v0.3` pipeline unconditionally sweeps all 290 trace −1 unit tasks ($L \ge 1, d \le 16$), certifying 804/805 AM-GM simplices empty and uniquely recovering $P_1(z)$ ([`trace1_d16_certificate.json`](certificates/trace1_d16_certificate.json)). Earlier exhaustive project enumeration also reported uniqueness at $d=16$ (`docs/Pisot-family-conjecture.md` §2); non-units ($|c_0|\ge 2$) at $d=16$ are outside the unit-pipeline certificate. |
 | **Existence of trace $-k$ Pisot unit $P_k$ of degree $d_k = 3 + \sum_{j=1}^{2k+2}(p_j - 1)$** | **Inductive proof draft (awaiting independent review)** | [`docs/Pisot-prime-family-proof.md`](docs/Pisot-prime-family-proof.md). If verified, establishes the *upper bound* $D(k) \le d_k$ for all $k \ge 1$, not minimality. |
 | **$D(k) = d_k$ for $k \ge 2$** ($D(2) \stackrel{?}{=} 38$, $D(3) \stackrel{?}{=} 72$, $\dots$) | **Open conjecture** | [`docs/Pisot-family-conjecture.md`](docs/Pisot-family-conjecture.md). Minimality is open for every $k \ge 2$. |
-| **Trace −2 Stage-2 scan (`t <= 8` complete, `t = 9` 25/26, 31/31 survivors empty)** | **Partial computational search (exploration-grade, conditional)** | Compact partial certificate attached: [`certificates/trace2_partial_certificate.json`](certificates/trace2_partial_certificate.json). Covers **units ($|c_0|=1$) only**, under `caps_mode=certified` (conditional on `analysis/subagent1_cap_lp.py` LP bounds). `enum_q.c` uses `double` arithmetic with conservative margins (verified 0 false prunes on trace −1, but not yet ball-arithmetic certified). Non-units ($|c_0| \ge 2$) are a separate branch (`branch_b.py`). |
+| **Trace −2 Stage-2 scan (`t <= 9` 100% complete, 31/31 survivors empty)** | **Partial computational search (exploration-grade, conditional)** | Compact partial certificate attached: [`certificates/trace2_partial_certificate.json`](certificates/trace2_partial_certificate.json). Covers **units ($|c_0|=1$) only**, under `caps_mode=certified` (conditional on `analysis/subagent1_cap_lp.py` LP bounds). `enum_q.c` uses `double` arithmetic with conservative margins (verified 0 false prunes on trace −1, but not yet ball-arithmetic certified). Non-units ($|c_0| \ge 2$) are a separate branch (`branch_b.py`). |
 
 ## Research Goal & Long-Term Vision ($k = 1, 2, 3, \dots$)
 
@@ -47,7 +47,7 @@ Under `caps_mode=certified` (units $|c_0|=1$, $d \le 37$, conditional on the LP 
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | $L = 1$ (exact) | $d = 37$ | Done (`Z[omega]` kill + LP) | — | 0 | **0** |
 | $2 \le t \le 8$ | $6\text{–}20$ | **161 / 161** (100%) | 0 | 0 | **0** |
-| $t = 9$ | $20\text{–}22$ | **25 / 26** (96.2%) | 1 (`B9 d1 L6`, 67.3%) | 29 done | **0** (all 29 certified empty) |
+| $t = 9$ | $20\text{–}22$ | **26 / 26** (100%) | 0 | 29 done | **0** (all 29 certified empty) |
 | $t = 10$ | $22\text{–}24$ | **4 / 33** | 8 (4.78B nodes) | 2 active (`B10 d1 L2`) | **0** (both certified empty) |
 
 - **All 31 AM-GM survivors** found to date (29 at $t=9$, 2 at $t=10$) are **100% certified empty** by exact LLL + interval branch-and-bound (`stage1_lll.py`, ~0.2 s each, 50-digit `mpmath` leaf verification).
@@ -85,8 +85,8 @@ pisot-trace-minus2/
         ├── factor_branch.py           # Disjoint factor-branching driver for high-t tasks
         ├── merge_results.py           # Atomic, deduplicated shard-merger with survivor verification
         ├── bench_trace1.py            # Isolated trace -1 (D(1)=16) end-to-end benchmark & control
-        ├── stage2_results.jsonl       # Consolidated completed Stage-2 results (375 tasks)
-        └── stage2_checkpoint/         # Consolidated resumable split checkpoints (9 active tasks)
+        ├── stage2_results.jsonl       # Consolidated completed Stage-2 results (376 tasks)
+        └── stage2_checkpoint/         # Consolidated resumable split checkpoints (8 active tasks)
 ```
 
 > **Large legacy ledgers:** `muse-resume/old_racer/ledger.jsonl` and `muse-resume/race_new/ledger.jsonl` are excluded via `.gitignore` to keep the repository lightweight.
@@ -114,7 +114,10 @@ python3 bench_trace1.py
 ```bash
 cd muse-resume/pipeline
 
-# Single machine (4 CPU workers):
+# Single machine (4 CPU workers, stop after t=9):
+python3 worker.py --t-max 9 --caps-mode certified --workers 4 --window 6 --sub-timeout 120
+
+# Single machine (full search up to t=17):
 python3 worker.py --t-max 17 --caps-mode certified --workers 4 --window 6 --sub-timeout 120
 
 # Sharded across N nodes (zero overlap, A1/B0 twins kept paired):

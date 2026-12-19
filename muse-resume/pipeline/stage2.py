@@ -504,6 +504,70 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     _save_split(state)
     return ('complete' if state['complete'] else 'subtask_done'), state
 
+
+def run_spec_isolated(case, t, delta, L, spec, eff_timeout, trace_k=2):
+    """Run one prefix-spec subtask without mutating split state (safe to run concurrently).
+    Returns dict with status 'done' or 'timeout' plus results."""
+    ceil = ceiling(case, t, delta, L, trace_k=trace_k)
+    mode = _enum_q_mode(case, delta)
+    t0 = time.time()
+    try:
+        lines, stderr, nodes = _run_enum_q(
+            t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
+    except EnumTimeout:
+        return {'status': 'timeout', 'spec': spec, 'elapsed': time.time() - t0}
+    pdir = _parts_dir(case, t, delta, L)
+    os.makedirs(pdir, exist_ok=True)
+    tag = hashlib.sha256(json.dumps(spec).encode()).hexdigest()[:16]
+    _atomic_write(os.path.join(pdir, tag + '.txt'),
+                  '\n'.join(lines) + ('\n' if lines else ''))
+    surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k)
+    return {
+        'status': 'done',
+        'spec': spec,
+        'Q_count': len(lines),
+        'nodes': nodes,
+        'survivors': surv,
+        'stats': stats,
+        'elapsed': time.time() - t0,
+    }
+
+
+def apply_spec_outcome(state, outcome, trace_k=2):
+    """Merge a completed run_spec_isolated outcome into `state` and checkpoint atomically.
+    Crash-safe: specs stay in state['queue'] on disk until completed or split."""
+    case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
+    ceil = ceiling(case, t, delta, L, trace_k=trace_k)
+    spec = outcome['spec']
+    # Remove the completed/timed-out spec from state['queue']
+    try:
+        state['queue'].remove(spec)
+    except ValueError:
+        pass
+    state['elapsed'] += outcome['elapsed']
+    if outcome['status'] == 'timeout':
+        state['timeouts'] += 1
+        children = _split_spec(spec, t, L, ceil)
+        if children is None:
+            state['pending_atomic'].append(spec)
+            _save_split(state)
+            return 'pending_atomic', state
+        state['splits'] += 1
+        state['queue'] = children + state['queue']
+        _save_split(state)
+        return 'split', state
+    state['survivors'] += outcome['survivors']
+    for k in outcome['stats']:
+        state['stats'][k] += outcome['stats'][k]
+    state['Q_count'] += outcome['Q_count']
+    state['nodes_total'] += outcome['nodes']
+    state['subtasks_done'] += 1
+    if not state['queue'] and not state['pending_atomic']:
+        state['complete'] = True
+        _assemble_qcache(case, t, delta, L, trace_k=trace_k)
+    _save_split(state)
+    return ('complete' if state['complete'] else 'subtask_done'), state
+
 def _assemble_qcache(case, t, delta, L, trace_k=2):
     """Concatenate subtask Q parts into the shared A1/B0 qcache."""
     ceil = ceiling(case, t, delta, L, trace_k=trace_k)

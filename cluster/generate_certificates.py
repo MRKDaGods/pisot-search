@@ -313,7 +313,7 @@ def build_trace2_partial_certificate(workers):
             'L_caps_mode': 'certified (conditional on analysis/subagent1_cap_lp.py strict-convexity Smyth LP + mod-2 resultant bounds)',
             'status': 'PARTIAL / INCOMPLETE',
             'caveats': [
-                'Incomplete search: t <= 8 is 100% complete (161/161), t = 9 is 25/26 complete (B9 d1 L6 at 67.3%), t = 10 is 4/33 complete (+8 in progress), t = 11..17 not started.',
+                'Incomplete search: t <= 9 is 100% complete (187/187 tasks: 161 for t<=8 + 26 for t=9), t = 10 is 4/33 complete (+8 in progress), t = 11..17 not started.',
                 'Covers units (|c0| = 1) only; non-units (|c0| >= 2) are a separate branch (branch_b.py / analysis/subagent3_nonunit.py).',
                 'L-caps are conditional on independent verification of analysis/subagent1_cap_lp.py.',
                 'Stage-2 enum_q.c uses IEEE-754 double arithmetic with conservative margins (exploration-grade, not ball-arithmetic certified).',
@@ -341,21 +341,24 @@ def build_trace2_partial_certificate(workers):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--workers', type=int, default=os.cpu_count() or 4)
+    ap.add_argument('--only', choices=['all', 'trace1', 'trace2'], default='all')
     args = ap.parse_args()
 
     os.makedirs(CERT_DIR, exist_ok=True)
 
-    c1 = build_trace1_certificate(args.workers)
-    p1 = os.path.join(CERT_DIR, 'trace1_d16_certificate.json')
-    with open(p1, 'w') as f:
-        json.dump(c1, f, indent=2)
-    print('Wrote:', p1)
+    if args.only in ('all', 'trace1'):
+        c1 = build_trace1_certificate(args.workers)
+        p1 = os.path.join(CERT_DIR, 'trace1_d16_certificate.json')
+        with open(p1, 'w') as f:
+            json.dump(c1, f, indent=2)
+        print('Wrote:', p1)
 
-    c2 = build_trace2_partial_certificate(args.workers)
-    p2 = os.path.join(CERT_DIR, 'trace2_partial_certificate.json')
-    with open(p2, 'w') as f:
-        json.dump(c2, f, indent=2)
-    print('Wrote:', p2)
+    if args.only in ('all', 'trace2'):
+        c2 = build_trace2_partial_certificate(args.workers)
+        p2 = os.path.join(CERT_DIR, 'trace2_partial_certificate.json')
+        with open(p2, 'w') as f:
+            json.dump(c2, f, indent=2)
+        print('Wrote:', p2)
 
 
 if __name__ == '__main__':
