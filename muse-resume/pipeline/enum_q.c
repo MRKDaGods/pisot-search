@@ -7,9 +7,11 @@
 //
 // Optional env ENUM_Q_MODE:
 //   (unset)/RAW : case-independent exact prunes (y + w=4-y + u=2-y bounds)
-//   A0, A1, B0, B1 : add exact in-tree whole_lb (Schur-Hermite disc + Q0_max + Q4_max)
+//   A0, A1, B0, B1 : add exact in-tree whole_lb (Schur-Hermite + Schur [0,4] disc
+//                    + exact n=t disc + F0-coupled Q0/Q4 floors + Q0_max/Q4_max)
 //                    plus exact mod-2 Q0/Q4>=2 and even E_t for standalone B0
 //   A1B0        : shared A1/B0 qcache mode (prunes only when min(lb_A1, lb_B0) > F0)
+// Optional env ENUM_Q_TRACE: negative trace k (default 2; use 1 for trace -1)
 //
 // Output: one line per Q: integer coefficients L, -L e1, L e2, ... (descending)
 // Stderr: nodes by level, solutions, elapsed.
@@ -23,7 +25,7 @@
 enum { MODE_RAW=0, MODE_A0=1, MODE_A1=2, MODE_B0=3, MODE_B1=4, MODE_A1B0=5 };
 
 int t, L, mode=MODE_RAW, trace_k=2;
-double ceiling, logL=0.0, herm_const=0.0, schur04_log=1e100;
+double ceiling, logL=0.0, herm_const=0.0, schur04_log=1e100, t_log_t=0.0;
 int m_pairs=0;
 long long nodes[64]={0}, solutions=0, max_nodes=0;
 double binom_[64][64], pow2_[64];
@@ -34,6 +36,7 @@ __int128 EW_[64]; // EW_k = L*e_k(4-y) exact positive integer, EW_[0] = L
 __int128 AU_[64]; // AU_k = L*a_k(u) exact signed integer for u = 2 - y
 long long elo[4]={0,1,1,1}, ehi[4]={0,0,0,0}; // prefix ranges, hi=0=inf
 double cur_F0=0.0, cur_log_disc_max=0.0;
+double cur_q0_floor=1.0, cur_q4_floor=1.0;
 double u_mag_[64], u_tail_[64]; // precomputed at n=2
 time_t start_time;
 
@@ -60,27 +63,43 @@ static inline double calc_whole_lb(int is_A, int delta, double log_disc_max,
   return (2.0*t) * exp((-(double)d * logL - logP_max) / (2.0*t)) + extra_min;
 }
 
+static inline double mode_whole_lb(double log_disc_val, double Q0_val, double Q4_val){
+  if(mode==MODE_A0)       return calc_whole_lb(1, 0, log_disc_val, Q0_val, Q4_val);
+  else if(mode==MODE_A1)  return calc_whole_lb(1, 1, log_disc_val, Q0_val, Q4_val);
+  else if(mode==MODE_B0)  return calc_whole_lb(0, 0, log_disc_val, Q0_val, Q4_val);
+  else if(mode==MODE_B1)  return calc_whole_lb(0, 1, log_disc_val, Q0_val, Q4_val);
+  double lbA = calc_whole_lb(1, 1, log_disc_val, Q0_val, Q4_val);
+  double lbB = calc_whole_lb(0, 0, log_disc_val, Q0_val, Q4_val);
+  return fmin(lbA, lbB);
+}
+
+static inline void emit_solution(void){
+  solutions++;
+  for(int i=0;i<=t;i++){
+    long long c = (i==0)? L : ((i%2)? -E_[i] : E_[i]);
+    printf("%s%lld", i?" ":"", c);
+  }
+  printf("\n"); fflush(stdout);
+}
+
 void rec(int k,double *g,double *roots){
   nodes[k]++;
   if(max_nodes && nodes[k]>max_nodes) return;
   if(k==t){
     if(roots[t-1]>=4.0-1e-10) return;
     if(mode==MODE_B0 && (E_[t]&1)) return;
-    solutions++;
-    for(int i=0;i<=t;i++){
-      long long c = (i==0)? L : ((i%2)? -E_[i] : E_[i]);
-      printf("%s%lld", i?" ":"", c);
-    }
-    printf("\n"); fflush(stdout);
+    emit_solution();
     return;
   }
   int n=k+1;
   double h[64]={0};
   for(int i=0;i<=k;i++) h[i]=(t-k)*g[i]/(k-i+1);
+  double hv[64];
   double low=-1e100, high=1e100;
   if(n%2==0) low=fmax(low,0.0); else high=fmin(high,0.0);
   for(int i=1;i<=k;i++){
     double v=eval_poly(h,n,roots[i-1]);
+    hv[i-1]=v;
     if((n-i)%2==0) low=fmax(low,-v); else high=fmin(high,-v);
   }
   // Newton + Maclaurin upper bounds on e_n (E_n = L e_n)
@@ -101,20 +120,24 @@ void rec(int k,double *g,double *roots){
     Emin=fmax(Emin,(long long)floor(-high*L+1e-7)+1);
   }
   if(n<=3){ if(Emin<elo[n])Emin=elo[n]; if(ehi[n]&&Emax>ehi[n])Emax=ehi[n]; }
+  if(n==t && Emin < (long long)cur_q0_floor) Emin = (long long)cur_q0_floor;
 
-  double q_floor = (mode==MODE_B0) ? 2.0 : 1.0;
+  double req0 = cur_q0_floor / L - 1e-9;
+  double req4 = cur_q4_floor / L - 1e-9;
 
   for(long long E=Emin;E<=Emax;E++){
     if(n==t && mode==MODE_B0 && (E&1)) continue;
     E_[n]=E;
+    double c=((n%2==0)?1.0:-1.0)*((double)E/L);
+    double Ewn=0.0;
 
     // --- Pre-root-finding exact in-tree prunes (n >= 2) ---
     if(n>=2){
-      // 1. y future-product bound on |Q(0)| = L*e_t(y) >= q_floor
+      // 1. y future-product bound on |Q(0)| = L*e_t(y) >= cur_q0_floor
       double En = (double)E / L / binom_[t][n];
       double En1 = (double)E_[n-1] / L / binom_[t][n-1];
       double Q0_max = (n<t) ? (L * En * pow_int(En / En1, t - n)) : (double)E;
-      if(Q0_max < q_floor - 1e-12) continue;
+      if(Q0_max < cur_q0_floor - 1e-12) continue;
 
       // 2. Exact __int128 w = 4 - y symmetric polynomial EW_n = L * e_n(w)
       __int128 ew_int = 0;
@@ -125,12 +148,12 @@ void rec(int k,double *g,double *roots){
       if(ew_int < 1) continue;
       if(n==t && mode==MODE_B0 && (ew_int & 1)) continue;
       EW_[n] = ew_int;
-      double Ewn = (double)ew_int / L / binom_[t][n];
+      Ewn = (double)ew_int / L / binom_[t][n];
       double Ewn1 = (double)EW_[n-1] / L / binom_[t][n-1];
       double Ewn2 = (n==2) ? 1.0 : ((double)EW_[n-2] / L / binom_[t][n-2]);
       if(Ewn > Ewn1 * Ewn1 / Ewn2 + 1e-12) continue;
       double Q4_max = (n<t) ? (L * Ewn * pow_int(Ewn / Ewn1, t - n)) : ((double)ew_int);
-      if(Q4_max < q_floor - 1e-12) continue;
+      if(Q4_max < cur_q4_floor - 1e-12) continue;
 
       // 3. Variance V, Schur [0,4] disc cap, and shifted u = 2 - y magnitude + tail bounds
       __int128 au_sum = 0;
@@ -156,8 +179,8 @@ void rec(int k,double *g,double *roots){
         double abs_au = fabs((double)AU_[n]) / L;
         if(abs_au > u_mag_[n] + 1e-6) continue;
       }
-      // Symmetric u-space tail prunes: h(2)=|Q(0)|/L >= q_floor/L and (-1)^t h(-2)=|Q(4)|/L >= q_floor/L
-      {
+      // Symmetric u-space tail prunes: h(2)=|Q(0)|/L >= q0_floor/L and (-1)^t h(-2)=|Q(4)|/L >= q4_floor/L
+      if(n < t){
         double ph2 = 0.0, ph4 = 0.0;
         for(int j=0;j<=n;j++){
           double aj = (double)AU_[j] / L;
@@ -165,33 +188,55 @@ void rec(int k,double *g,double *roots){
           ph2 += aj * w2;
           ph4 += ((j&1) ? -aj : aj) * w2;
         }
-        double req = q_floor / L - 1e-9;
-        if(ph2 + u_tail_[n] < req || ph4 + u_tail_[n] < req) continue;
+        if(ph2 + u_tail_[n] < req0 || ph4 + u_tail_[n] < req4) continue;
       }
 
-      // 4. Exact in-tree whole_lb AM-GM prune (Schur-Hermite disc + Q0_max + Q4_max)
+      // 4. Exact in-tree whole_lb AM-GM prune (Schur-Hermite + Schur [0,4], and EXACT disc at n==t!)
       if(mode!=MODE_RAW){
-        double lb;
-        if(mode==MODE_A0)       lb = calc_whole_lb(1, 0, cur_log_disc_max, Q0_max, Q4_max);
-        else if(mode==MODE_A1)  lb = calc_whole_lb(1, 1, cur_log_disc_max, Q0_max, Q4_max);
-        else if(mode==MODE_B0)  lb = calc_whole_lb(0, 0, cur_log_disc_max, Q0_max, Q4_max);
-        else if(mode==MODE_B1)  lb = calc_whole_lb(0, 1, cur_log_disc_max, Q0_max, Q4_max);
-        else { // MODE_A1B0: shared cache safe (F0_A1 == F0_B0 identically)
-          double lbA = calc_whole_lb(1, 1, cur_log_disc_max, Q0_max, Q4_max);
-          double lbB = calc_whole_lb(0, 0, cur_log_disc_max, Q0_max, Q4_max);
-          lb = fmin(lbA, lbB);
+        double log_disc_use = cur_log_disc_max;
+        if(n == t){
+          // Exact algebraic identity: disc(f) = t^t * prod_{i=0}^{t-2} |f(r_i)|, where f(r_i) = hv[i] + c!
+          double ld = (2*t - 2)*logL + t_log_t;
+          int degen = 0;
+          for(int i=0;i<k;i++){
+            double fv = fabs(hv[i] + c);
+            if(fv < 1e-13){ degen = 1; break; }
+            ld += log(fv);
+          }
+          if(!degen && ld < log_disc_use) log_disc_use = ld;
         }
-        if(lb > cur_F0 * (1.0 + 1e-9)) continue;
+        double lb = mode_whole_lb(log_disc_use, Q0_max, Q4_max);
+        // Conservative relative margin 1e-7 at n==t (float hv[i]+c) vs 1e-9 at n<t
+        double margin = (n == t) ? (1.0 + 1e-7) : (1.0 + 1e-9);
+        if(lb > cur_F0 * margin) continue;
+      }
+
+      // At n == t, c in (low, high) and E >= 1 and EW_[t] >= 1 ALREADY guarantee
+      // strict sign alternation at 0, roots[0..t-2], 4 => t distinct roots in (0,4)!
+      // Skip all t Newton root-finding loops at the leaf level!
+      if(n == t){
+        // Verify strict sign alternation against cached hv[i] + c (guard against float margin edge)
+        int ok_leaf = 1;
+        for(int i=0;i<k;i++){
+          double fv = hv[i] + c;
+          if((t - (i+1)) % 2 == 0){ if(fv <= 1e-13){ ok_leaf=0; break; } }
+          else                    { if(fv >= -1e-13){ ok_leaf=0; break; } }
+        }
+        if(ok_leaf){
+          nodes[t]++;
+          emit_solution();
+        }
+        continue;
       }
     }
 
-    double c=((n%2==0)?1.0:-1.0)*((double)E/L);
     double gnew[64]; memcpy(gnew,h,sizeof(double)*(n+1)); gnew[n]=c;
     double rr[64]; int ok=1;
     for(int i=0;i<n;i++){
       double lo=(i==0?0.0:roots[i-1]);
       double hi=(i<k?roots[i]:4.0);
-      double flo=eval_poly(gnew,n,lo), fhi=eval_poly(gnew,n,hi);
+      double flo=(i==0) ? c : (hv[i-1] + c);
+      double fhi=(i<k)  ? (hv[i] + c) : ((n>=2) ? Ewn : eval_poly(gnew,n,4.0));
       if(flo==0||fhi==0||(flo>0)==(fhi>0)){ ok=0; break; }
       double x=(lo+hi)/2;
       for(int it=0;it<40 && hi-lo>1e-12;it++){
@@ -232,6 +277,7 @@ int main(int argc,char**argv){
   start_time=time(NULL);
   logL = log((double)L);
   m_pairs = t * (t - 1) / 2;
+  t_log_t = (t >= 1) ? ((double)t * log((double)t)) : 0.0;
   if(t >= 2){
     double s=0.0;
     for(int j=1;j<=t;j++) s += (double)j * log((double)j);
@@ -259,10 +305,10 @@ int main(int argc,char**argv){
   E_[0]=L; EW_[0]=L; AU_[0]=L;
 
   // Elementary AM-GM lower bound on E1: sum y_j >= t * (q_floor / L)^(1/t)
-  double q_floor_main = (mode==MODE_B0) ? 2.0 : 1.0;
-  long long e1_amgm = (long long)ceil((double)t * L * pow(q_floor_main / L, 1.0 / t) - 1e-9);
-  if(e1_amgm < 1) e1_amgm = 1;
-  long long e1_start = (elo[1] > e1_amgm) ? elo[1] : e1_amgm;
+  double base_q_floor = (mode==MODE_B0) ? 2.0 : 1.0;
+  long long e1_amgm_base = (long long)ceil((double)t * L * pow(base_q_floor / L, 1.0 / t) - 1e-9);
+  if(e1_amgm_base < 1) e1_amgm_base = 1;
+  long long e1_start = (elo[1] > e1_amgm_base) ? elo[1] : e1_amgm_base;
 
   for(long long E1=e1_start; (double)E1/L < ceiling-1e-12 && (!ehi[1]||E1<=ehi[1]); E1++){
     double S=(double)E1/L;
@@ -270,14 +316,41 @@ int main(int argc,char**argv){
     E_[1]=E1;
     EW_[1]=(__int128)4*t*L - (__int128)E1;
     AU_[1]=(__int128)E1 - (__int128)2*t*L; // a_1(u) = -T = e_1(y) - 2t
-    if(EW_[1] < e1_amgm) continue;
+
+    cur_q0_floor = base_q_floor;
+    cur_q4_floor = base_q_floor;
     if(mode!=MODE_RAW){
       int is_A = (mode==MODE_A0 || mode==MODE_A1 || mode==MODE_A1B0);
       int delta = (mode==MODE_A1 || mode==MODE_B1 || mode==MODE_A1B0) ? 1 : 0;
       long long a1 = 2LL*t*L - E1 + (delta ? L : 0);
       cur_F0 = 2.0*(double)a1/((double)L*L) - (is_A ? 2.0*(trace_k+1) : 2.0*trace_k)/L - 1.0;
       if(cur_F0 <= 0.0) continue;
+      // Exact F0-coupled integer floors on |Q(0)| and |Q(4)| from extra_min < F0:
+      if(mode==MODE_B1){
+        double q0f = floor(1.0 / (cur_F0 * (1.0 + 1e-9))) + 1.0;
+        if(q0f > cur_q0_floor) cur_q0_floor = q0f;
+      } else if(mode==MODE_A0){
+        double q4f = floor(1.0 / (cur_F0 * (1.0 + 1e-9))) + 1.0;
+        if(q4f > cur_q4_floor) cur_q4_floor = q4f;
+      } else if(mode==MODE_A1){
+        double qf = floor(0.5 / (cur_F0 * (1.0 + 1e-9))) + 1.0;
+        if(qf > cur_q0_floor) cur_q0_floor = qf;
+        if(qf > cur_q4_floor) cur_q4_floor = qf;
+      } else if(mode==MODE_A1B0){
+        // Safe for BOTH A1 (0.5/Q < F0) and B0 (Q >= 2): take min(A1_floor, 2)
+        double qfA = floor(0.5 / (cur_F0 * (1.0 + 1e-9))) + 1.0;
+        double qf = fmin(qfA, 2.0);
+        if(qf > cur_q0_floor) cur_q0_floor = qf;
+        if(qf > cur_q4_floor) cur_q4_floor = qf;
+      }
+      // Re-check AM-GM E1 and EW1 with tightened cur_q0_floor / cur_q4_floor
+      long long e1_min_f0 = (long long)ceil((double)t * L * pow(cur_q0_floor / L, 1.0 / t) - 1e-9);
+      long long ew1_min_f0 = (long long)ceil((double)t * L * pow(cur_q4_floor / L, 1.0 / t) - 1e-9);
+      if(E1 < e1_min_f0 || EW_[1] < ew1_min_f0) continue;
+    } else {
+      if(EW_[1] < e1_amgm_base) continue;
     }
+
     double g[2]={(double)t,-S}; double roots[1]={S/t};
     if(roots[0]>=4.0) continue;
     rec(1,g,roots);

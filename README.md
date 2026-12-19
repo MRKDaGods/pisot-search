@@ -17,6 +17,8 @@ Research repository for the negative-trace Pisot polynomial minimality project (
   - `test_patches.py` — offline verification suite covering `enum_u2.c`, `enum_q.c` (Schur $[0,4]$, AM-GM $E_1$, $w=4-y$, $u=2-y$ tail bounds, `whole_lb`, `ENUM_Q_TRACE`), `factor_branch.py` (50k-point grid & disjoint partition completeness), driver syntax/hooks, and merged `old_racer/ledger.jsonl` integrity.
 - `muse-resume/` — full extracted MUSE resume bundle (`old_racer/`, `race_new/`, `pipeline/`, `derivative_sieve/`, `optimization/`, `optimization2/`, `handoff_verify/`, `handoff_verify2/`, `inputs/`, `AI_HANDOFF.md`, `README_RESUME.md`).
   - `pipeline/factor_branch.py` — disjoint factor-branching driver over $\{h_3, h_5, h_7, h_{21}, h_{22}\}$ with a 3-member Pareto strictly-convex certified unconditional Smyth lower bound ($\lambda \approx 1.706$) for high-$t$ ($t \ge 10$) tasks.
+  - `pipeline/stage1_lll.py` — fast exact Stage-1 residue-simplex certifier using LLL basis reduction + interval branch-and-bound (`--self-test`, `--check-results`); certifies all `t=9` and `t=10` AM-GM survivors empty in ~0.2s each and recovers `d16A` (`trace -1`).
+  - `pipeline/watchdog.sh` (+ `stop_watchdog.sh`, `stop_watchdog.ps1`, `watch_status.py`) — detached WSL2 self-healing watchdog & zero-token `ntfy.sh` / Telegram phone notifier.
 
 > **Note on large ledgers:** `muse-resume/old_racer/ledger.jsonl` (~35 MB) and `muse-resume/race_new/ledger.jsonl` (~75 MB) are stored in this folder on disk and excluded from Git history via `.gitignore` (so the repo stays lightweight and pushable). The smaller `muse-resume/pipeline/stage2_results.jsonl` (~95 KB) and split checkpoints are tracked directly in Git.
 

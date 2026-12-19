@@ -181,6 +181,7 @@ def test_scripts_syntax_and_flags():
         os.path.join('pipeline', 'factor_branch.py'),
         os.path.join('pipeline', 'bench_trace1.py'),
         os.path.join('pipeline', 'merge_results.py'),
+        os.path.join('pipeline', 'stage1_lll.py'),
         os.path.join('old_racer', 'ledger_driver.py'),
     ]:
         src = open(os.path.join(MUSE, rel)).read()
@@ -196,6 +197,7 @@ def test_scripts_syntax_and_flags():
     assert "--trace-k" in wk and "stage2_results_tr" in wk and "--shard" in wk
     assert "--only-m19-a" in ld and "--m19-first" in ld and "EARLY_PROOF_COMPLETE" in ld
     assert "schur04_log" in eq and "u_tail_" in eq and "e1_amgm" in eq and "ENUM_Q_TRACE" in eq
+    assert "cur_q0_floor" in eq and "t_log_t" in eq and "emit_solution" in eq
     import bench_trace1 as bt1, merge_results as mr, hashlib, tempfile
     assert len(bt1.build_task_list(15)) == 222
     assert len(bt1.build_task_list(16)) == 266
