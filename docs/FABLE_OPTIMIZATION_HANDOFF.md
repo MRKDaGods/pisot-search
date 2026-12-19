@@ -1,6 +1,6 @@
 # Frontier AI Optimization Handoff (Fable Brief)
 
-> **Immediate Objective:** Find mathematically sound (zero-false-prune) algorithmic, analytic, or geometric optimizations that dramatically reduce the Stage-2 search tree for $t = 10 \dots 17$ (degree $d = 22 \dots 37$) in the trace $-2$ Pisot polynomial minimality proof ($D(2) \stackrel{?}{=} 38$).
+> **Immediate Objective:** Find mathematically sound (zero-false-prune) algorithmic, analytic, or geometric optimizations that dramatically reduce the Stage-2 search tree for $t = 10 \dots 17$ (degree $d = 22 \dots 37$) in the trace $-2$ Pisot polynomial minimality search ($D(2) \stackrel{?}{=} 38$).
 >
 > **Broader Objective ($k = 1, 2, 3, \dots$):** We are **not** just searching the trace $-2$ case — we ultimately want to understand $D(k)$ for trace $-2, -3, -4, \dots$ ($d_k = 3 + \sum_{j=1}^{2k+2}(p_j-1) = 16, 38, 72, 122, 188, \dots$). By studying the first few cases ($k = 1, 2, 3, \dots$), we are looking for a **structural pattern or general obstruction** that eliminates almost the entire search space across all $k$, rather than relying on brute-force enumeration.
 >
@@ -8,18 +8,18 @@
 
 ---
 
-## 0. Established Base Case: Trace −1 ($D(1) = 16$, Minimal & Unique)
+## 0. Base Case & Epistemic Boundaries: Trace −1 ($D(1) = 16$)
 
-We already have a complete, independently replicated computer-assisted proof ([`docs/trace-minus-1-proof/`](trace-minus-1-proof/README.md), including [`pisot-minimum.pdf`](trace-minus-1-proof/pisot-minimum.pdf), [`pisot-minimum-easier-to-read.pdf`](trace-minus-1-proof/pisot-minimum-easier-to-read.pdf), LaTeX sources/charts, and independent replication scripts) that **$D(1) = 16$** (no negative-trace Pisot polynomial exists of degree $\le 15$) and that at degree 16 for trace $-1$ the minimal polynomial is **unique**:
+To keep proved results strictly separate from drafts and conjectures:
 
-$$P_1(z) = z^{16} + z^{15} - z^{14} - 4z^{13} - 6z^{12} - 7z^{11} - 7z^{10} - 7z^9 - 6z^8 - 4z^7 - 2z^6 - z^5 + z^3 + 2z^2 + 2z + 1$$
+- **Proved (computer-assisted draft, unrefereed):** [`docs/trace-minus-1-proof/pisot-minimum.pdf`](trace-minus-1-proof/pisot-minimum.pdf) (independently replicated by two codebases and three exact/certified exclusion tests: Sturm, Schur–Cohn, and `python-flint` Arb/Acb) proves that **no Pisot number of any negative trace has degree $\le 15$**, establishing $D(1) = 16$ together with the degree-16 McKee–Smyth witness:
+  $$P_1(z) = z^{16} + z^{15} - z^{14} - 4z^{13} - 6z^{12} - 7z^{11} - 7z^{10} - 7z^9 - 6z^8 - 4z^7 - 2z^6 - z^5 + z^3 + 2z^2 + 2z + 1$$
+  ($\beta_1 \approx 2.015560585586$, largest interior conjugate modulus $\approx 0.990889$, $P_1^*(z) - P_1(z) = z(z-1)[2][3][5][7]$).
+- **Reported computationally (outside `pisot-minimum.pdf`):** Earlier project enumeration reports $P_1$ as unique at degree 16 for trace $-1$ (`docs/Pisot-family-conjecture.md` §2); our pipeline's `stage1_lll.py --self-test` independently confirms the `d16A` ($L=1$) residue simplex uniquely recovers $P_1$, and `bench_trace1.py` verifies 0 false prunes on all 222 trace −1 unit Stage-2 tasks ($d \le 15$).
+- **Proof draft (awaiting independent review):** [`docs/Pisot-prime-family-proof.md`](Pisot-prime-family-proof.md) gives an induction claiming that $P_{k+1} = [p_{2k+3}][p_{2k+4}]P_k - z A_k [p_{2k+3}+p_{2k+4}]$ is an irreducible Pisot unit of trace $-k$ and degree $d_k = 3 + \sum_{j=1}^{2k+2}(p_j - 1)$ for every $k \ge 1$ ($d_2 = 38$, $d_3 = 72$, $d_4 = 122$, $\dots$). If verified, this proves only the *upper bound* $D(k) \le d_k$.
+- **Open conjecture:** Minimality $D(k) = d_k$ is **open for every $k \ge 2$**. Moreover, the current `v0.3` trace −2 scan covers **units ($|c_0|=1$) only**, uses `double` arithmetic in `enum_q.c` (exploration-grade, not yet ball-arithmetic certified), and relies on `caps_mode=certified` LP caps from `analysis/subagent1_cap_lp.py` (awaiting independent verification).
 
-- **Pisot root:** $\beta_1 \approx 2.015560585586$ (largest interior conjugate modulus $\approx 0.990889$).
-- **Reciprocal identity:** $P_1^*(z) - P_1(z) = z(z-1)A_1(z)$ where $A_1(z) = [2][3][5][7]$ (primes $p_1, \dots, p_4$).
-- **Inductive family (`docs/Pisot-prime-family-proof.md`):** Starting from $P_1$, the prime recurrence $P_{k+1} = [p_{2k+3}][p_{2k+4}]P_k - z A_k [p_{2k+3}+p_{2k+4}]$ constructs an irreducible Pisot unit of trace $-k$ and degree $d_k = 3 + \sum_{j=1}^{2k+2}(p_j - 1)$ for every $k \ge 1$ (giving $d_2 = 38$, $d_3 = 72$, $d_4 = 122$, $\dots$).
-- **Exact control in code:** Both minimality ($d \le 15$ empty) and uniqueness ($d = 16$ recovers $P_1$ uniquely) are reproduced end-to-end by `muse-resume/pipeline/bench_trace1.py` and `stage1_lll.py --self-test`.
-
-**Why this matters for Fable:** Comparing what kills every non-family competitor at $k = 1$ ($d \le 16$) and $k = 2$ ($d \le 37$) is our primary window into **why** the prime-product $A_k = \prod_{j=1}^{2k+2}[p_j]$ appears to be forced at minimal degree — and how to turn that rigidity into a prune that collapses the search space for $k = 2, 3, \dots$ simultaneously.
+**Why this matters for Fable:** Comparing what kills every non-family competitor at $k = 1$ ($d \le 16$) and $k = 2$ ($d \le 37$) is our primary window into **why** the prime-product $A_k = \prod_{j=1}^{2k+2}[p_j]$ appears to be forced at minimal degree — and how to turn that rigidity into a prune (or eventually a proof) that collapses the search space for $k = 2, 3, \dots$ simultaneously.
 
 ---
 

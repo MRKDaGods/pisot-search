@@ -2,6 +2,18 @@
 
 Computational and analytic research repository for the **negative-trace Pisot polynomial minimality problem**: determining the minimal degree $D(k)$ of an irreducible Pisot polynomial of trace $-k$ for $k = 1, 2, 3, \dots$, and discovering the structural pattern that governs it.
 
+## Epistemic Status: What Is Proved vs. Draft vs. Conjectured
+
+To keep claims strictly separated:
+
+| Claim | Status | Scope & Caveats |
+| :--- | :--- | :--- |
+| **$D(1) = 16$** (no Pisot number of *any* negative trace has degree $\le 15$; achieved by McKee–Smyth's $P_1$) | **Computer-assisted proof (draft, unrefereed)** | [`docs/trace-minus-1-proof/pisot-minimum.pdf`](docs/trace-minus-1-proof/pisot-minimum.pdf). Covers all degrees $d \le 15$, all traces $-k \le -1$, units and non-units. Independently replicated by two codebases and three exclusion tests (exact Sturm + Schur–Cohn + `python-flint` Arb/Acb). |
+| **Uniqueness of $P_1(z)$ at degree 16 (trace −1)** | **Reported by computational enumeration (not in `pisot-minimum.pdf`)** | Reported in prior project enumeration (`docs/Pisot-family-conjecture.md` §2). Our unit pipeline independently confirms `d16A` ($L=1$) uniquely recovers $P_1$ (`stage1_lll.py --self-test`); formal publication-grade uniqueness certificate covering non-units at $d=16$ is separate from `pisot-minimum.pdf`. |
+| **Existence of trace $-k$ Pisot unit $P_k$ of degree $d_k = 3 + \sum_{j=1}^{2k+2}(p_j - 1)$** | **Inductive proof draft (awaiting independent review)** | [`docs/Pisot-prime-family-proof.md`](docs/Pisot-prime-family-proof.md). If verified, establishes the *upper bound* $D(k) \le d_k$ for all $k \ge 1$, not minimality. |
+| **$D(k) = d_k$ for $k \ge 2$** ($D(2) \stackrel{?}{=} 38$, $D(3) \stackrel{?}{=} 72$, $\dots$) | **Open conjecture** | [`docs/Pisot-family-conjecture.md`](docs/Pisot-family-conjecture.md). Minimality is open for every $k \ge 2$. |
+| **Trace −2 Stage-2 scan (`t <= 8` complete, `t = 9` 25/26, 31/31 survivors empty)** | **Partial computational search (exploration-grade, conditional)** | Covers **units ($|c_0|=1$) only**, under `caps_mode=certified` (conditional on `analysis/subagent1_cap_lp.py` LP bounds). `enum_q.c` uses `double` arithmetic with conservative margins (verified 0 false prunes on trace −1, but not yet ball-arithmetic certified). Non-units ($|c_0| \ge 2$) are a separate branch (`branch_b.py`). |
+
 ## Research Goal & Long-Term Vision ($k = 1, 2, 3, \dots$)
 
 We conjecture that for every integer $k \ge 1$, the minimal degree $D(k)$ of a Pisot number of trace $-k$ is achieved by the prime-recurrence family $P_k$ (`docs/Pisot-family-conjecture.md`, `docs/Pisot-prime-family-proof.md`):
@@ -10,10 +22,10 @@ $$D(k) \stackrel{?}{=} d_k = 3 + \sum_{j=1}^{2k+2} (p_j - 1) \qquad (16,\; 38,\;
 
 where $P_{k+1}(z) = [p_{2k+3}](z)[p_{2k+4}](z)P_k(z) - z A_k(z)[p_{2k+3} + p_{2k+4}](z)$ and $P_k^*(z) - P_k(z) = z(z-1)\prod_{j=1}^{2k+2}[p_j](z)$.
 
-- **Established Base Case — Trace −1 ($D(1) = 16$, Proved Minimal & Unique):**
-  Our independently replicated computer-assisted proof ([`docs/trace-minus-1-proof/`](docs/trace-minus-1-proof/README.md) — paper PDFs [`pisot-minimum.pdf`](docs/trace-minus-1-proof/pisot-minimum.pdf), [`pisot-minimum-easier-to-read.pdf`](docs/trace-minus-1-proof/pisot-minimum-easier-to-read.pdf), [`pisot-minimum-charts.pdf`](docs/trace-minus-1-proof/pisot-minimum-charts.pdf), and independent replication scripts `enum.txt`/`filt.txt`/`pairs.txt`) establishes that **no negative-trace Pisot number exists below degree 16**, and that at degree 16 for trace $-1$ there is a **unique** minimal polynomial (the McKee–Smyth example, $\beta_1 \approx 2.015560585586$):
+- **Base Case — Trace −1 ($D(1) = 16$):**
+  Our independently replicated computer-assisted proof draft ([`docs/trace-minus-1-proof/`](docs/trace-minus-1-proof/README.md) — [`pisot-minimum.pdf`](docs/trace-minus-1-proof/pisot-minimum.pdf), [`pisot-minimum-easier-to-read.pdf`](docs/trace-minus-1-proof/pisot-minimum-easier-to-read.pdf), [`pisot-minimum-charts.pdf`](docs/trace-minus-1-proof/pisot-minimum-charts.pdf), and replication scripts `enum.txt`/`filt.txt`/`pairs.txt`) proves that **no negative-trace Pisot number exists below degree 16**, matching the degree-16 McKee–Smyth witness ($\beta_1 \approx 2.015560585586$):
   $$P_1(z) = z^{16} + z^{15} - z^{14} - 4z^{13} - 6z^{12} - 7z^{11} - 7z^{10} - 7z^9 - 6z^8 - 4z^7 - 2z^6 - z^5 + z^3 + 2z^2 + 2z + 1,$$
-  satisfying $P_1^*(z) - P_1(z) = z(z-1)[2][3][5][7]$. Both minimality and uniqueness are also independently re-verified end-to-end by our pipeline (`bench_trace1.py` + `stage1_lll.py --self-test`).
+  which satisfies $P_1^*(z) - P_1(z) = z(z-1)[2][3][5][7]$. Earlier project enumeration also reports $P_1$ as unique at degree 16 for trace $-1$ (re-verified for the `d16A` $L=1$ simplex by `stage1_lll.py --self-test`).
 - **Beyond Trace −2 ($k = 2, 3, \dots$):**
   Trace $-2$ ($D(2) \stackrel{?}{=} 38$) is our first decisive test beyond $k = 1$, **not** the final target. Because naive enumeration explodes exponentially with degree ($d_3 = 72$, $d_4 = 122$, $\dots$), the deeper objective of exploring the first few cases ($k = 1, 2, 3, \dots$) is to identify **which exact algebraic/geometric inequalities become tight** and uncover a **structural pattern or general obstruction** capable of eliminating almost the entire search space across all $k$.
 
@@ -27,9 +39,9 @@ where $P_{k+1}(z) = [p_{2k+3}](z)[p_{2k+4}](z)P_k(z) - z A_k(z)[p_{2k+3} + p_{2k
 
 ---
 
-## Current Consolidated Verification Status (`v0.3`)
+## Current Consolidated Search Status (`v0.3`, Exploration-Grade Unit Scan)
 
-Under `caps_mode=certified` ($d \le 37$, backed by `analysis/subagent1_cap_lp.py`), consolidated across laptop + MUSE shards into `muse-resume/pipeline/stage2_results.jsonl`:
+Under `caps_mode=certified` (units $|c_0|=1$, $d \le 37$, conditional on the LP bounds in `analysis/subagent1_cap_lp.py`), consolidated across laptop + MUSE shards into `muse-resume/pipeline/stage2_results.jsonl`:
 
 | Half-degree $t$ | Degree $d$ | Tasks Completed | In Progress | AM-GM Survivors | Valid Trace −2 Pisot |
 | :--- | :--- | :--- | :--- | :--- | :--- |
