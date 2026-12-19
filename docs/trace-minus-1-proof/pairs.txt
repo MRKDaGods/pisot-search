@@ -1,0 +1,62 @@
+# Independent pair exclusion using python-flint: exact gcd, certified real roots, certified unit-circle count.
+from flint import fmpz_poly, acb, arb, ctx
+from collections import Counter, defaultdict
+ctx.prec=200
+X=fmpz_poly([0,1])
+def poly(c): return fmpz_poly(list(reversed(c)))       # c descending
+def lift(c,s):  # (x+s) * sum c_i (x+1)^{2(8-i)} x^i
+    q=sum((fmpz_poly([1,1])**(2*(8-i)))*fmpz_poly([0]*i+[1])*c[i] for i in range(9))
+    return q*fmpz_poly([s,1])
+def realroots(p):
+    rs=[r for r,m in p.complex_roots()]
+    assert all(r.imag.contains(0) for r in rs)
+    return sorted([r.real for r in rs], key=lambda r: float(r.mid()))
+def less(x,y):  # certified x<y
+    d=y-x
+    if d>0: return True
+    if d<0: return False
+    raise Exception('undecided')
+def order_ok(a,b):
+    A=realroots(a); B=realroots(b)
+    seq=[]
+    for i in range(7): seq+= [A[i],B[i]]
+    seq.append(A[7])
+    if not less(arb(0),seq[0]): return False
+    for x,y in zip(seq,seq[1:]):
+        if not less(x,y): return False
+    return less(B[6],arb(4)) and less(arb(4),B[7])
+def outside(c):
+    pa=lift(c[0],-1); pb=lift(c[1],1)
+    F=(pa+pb); assert all(int(x)%2==0 for x in F.coeffs()); F=fmpz_poly([int(x)//2 for x in F.coeffs()])
+    co=F.coeffs()
+    while int(co[0])==0: co=co[1:]
+    P=fmpz_poly(co)
+    n=0
+    for r,m in P.complex_roots():
+        ab=abs(r)
+        if ab>1: n+=m
+        elif not ab<1: return 'circle?'
+    return n, P.is_squarefree() if hasattr(P,'is_squarefree') else None, P.degree()
+def rows(S): return [list(map(int,l.split())) for l in open('exact%d.txt'%S)]
+for S in (13,14):
+    D=defaultdict(list)
+    for a in rows(S): D[tuple(x%2 for x in a)].append(a)
+    cnt=Counter()
+    for b in rows(S+2):
+        for a in D[tuple(x%2 for x in b)]:
+            cnt['pairs']+=1
+            pa,pb=poly(a),poly(b)
+            g=pa.gcd(pb)
+            # independent unit-circle check on reconstructed P, for every pair
+            o=outside((a,b))
+            cnt['P_outside=%s'%(o[0] if isinstance(o,tuple) else o)]+=1
+            if g.degree()>0: cnt['common']+=1; continue
+            if order_ok(pa,pb): cnt['SURVIVOR']+=1; print('SURVIVOR',a,b)
+            else: cnt['bad_order']+=1
+    print(S,dict(cnt),flush=True)
+# witness
+W=[1,1,-1,-4,-6,-7,-7,-7,-6,-4,-2,-1,0,1,2,2,1]
+P=fmpz_poly(list(reversed(W)))
+print('witness irreducible factors:',P.factor())
+rs=[r for r,m in P.complex_roots()]
+print('witness roots |z|>1:',[r for r in rs if abs(r)>1],' max other |z|:',max(float(abs(r).mid()) for r in rs if not abs(r)>1),' trace:',-W[1])

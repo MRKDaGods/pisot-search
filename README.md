@@ -1,12 +1,28 @@
 # Pisot Trace −2 Minimality & Negative-Trace Prime Recurrence
 
-Computational and analytic research repository for the negative-trace Pisot polynomial minimality problem: determining the minimal degree $D(k)$ of an irreducible Pisot polynomial of trace $-k$, with primary focus on $D(2) \stackrel{?}{=} 38$ (and $D(1) = 16$ as an exact end-to-end control).
+Computational and analytic research repository for the **negative-trace Pisot polynomial minimality problem**: determining the minimal degree $D(k)$ of an irreducible Pisot polynomial of trace $-k$ for $k = 1, 2, 3, \dots$, and discovering the structural pattern that governs it.
+
+## Research Goal & Long-Term Vision ($k = 1, 2, 3, \dots$)
+
+We conjecture that for every integer $k \ge 1$, the minimal degree $D(k)$ of a Pisot number of trace $-k$ is achieved by the prime-recurrence family $P_k$ (`docs/Pisot-family-conjecture.md`, `docs/Pisot-prime-family-proof.md`):
+
+$$D(k) \stackrel{?}{=} d_k = 3 + \sum_{j=1}^{2k+2} (p_j - 1) \qquad (16,\; 38,\; 72,\; 122,\; 188,\; \dots \text{ for } k = 1, 2, 3, 4, 5, \dots),$$
+
+where $P_{k+1}(z) = [p_{2k+3}](z)[p_{2k+4}](z)P_k(z) - z A_k(z)[p_{2k+3} + p_{2k+4}](z)$ and $P_k^*(z) - P_k(z) = z(z-1)\prod_{j=1}^{2k+2}[p_j](z)$.
+
+- **Established Base Case — Trace −1 ($D(1) = 16$, Proved Minimal & Unique):**
+  Our independently replicated computer-assisted proof ([`docs/trace-minus-1-proof/`](docs/trace-minus-1-proof/README.md) — paper PDFs [`pisot-minimum.pdf`](docs/trace-minus-1-proof/pisot-minimum.pdf), [`pisot-minimum-easier-to-read.pdf`](docs/trace-minus-1-proof/pisot-minimum-easier-to-read.pdf), [`pisot-minimum-charts.pdf`](docs/trace-minus-1-proof/pisot-minimum-charts.pdf), and independent replication scripts `enum.txt`/`filt.txt`/`pairs.txt`) establishes that **no negative-trace Pisot number exists below degree 16**, and that at degree 16 for trace $-1$ there is a **unique** minimal polynomial (the McKee–Smyth example, $\beta_1 \approx 2.015560585586$):
+  $$P_1(z) = z^{16} + z^{15} - z^{14} - 4z^{13} - 6z^{12} - 7z^{11} - 7z^{10} - 7z^9 - 6z^8 - 4z^7 - 2z^6 - z^5 + z^3 + 2z^2 + 2z + 1,$$
+  satisfying $P_1^*(z) - P_1(z) = z(z-1)[2][3][5][7]$. Both minimality and uniqueness are also independently re-verified end-to-end by our pipeline (`bench_trace1.py` + `stage1_lll.py --self-test`).
+- **Beyond Trace −2 ($k = 2, 3, \dots$):**
+  Trace $-2$ ($D(2) \stackrel{?}{=} 38$) is our first decisive test beyond $k = 1$, **not** the final target. Because naive enumeration explodes exponentially with degree ($d_3 = 72$, $d_4 = 122$, $\dots$), the deeper objective of exploring the first few cases ($k = 1, 2, 3, \dots$) is to identify **which exact algebraic/geometric inequalities become tight** and uncover a **structural pattern or general obstruction** capable of eliminating almost the entire search space across all $k$.
 
 ## Key Guides
 
-- **[Frontier AI Optimization Handoff (`docs/FABLE_OPTIMIZATION_HANDOFF.md`)](docs/FABLE_OPTIMIZATION_HANDOFF.md)** — Self-contained mathematical & algorithmic brief for frontier AI collaborators (e.g., Fable): exact inventory of `v0.3` prunes, the $t \ge 10$ combinatorial bottleneck, and concrete research angles including **Euclidean tensor geometry**, moment/SOS relaxations, Hermite/Bezoutian positive-definiteness, and sharper Smyth duals.
+- **[Frontier AI Optimization Handoff (`docs/FABLE_OPTIMIZATION_HANDOFF.md`)](docs/FABLE_OPTIMIZATION_HANDOFF.md)** — Self-contained mathematical & algorithmic brief for frontier AI collaborators (e.g., Fable): exact inventory of `v0.3` prunes, the $t \ge 10$ combinatorial bottleneck, and concrete research angles including **Euclidean tensor geometry**, moment/SOS relaxations, Hermite/Bezoutian positive-definiteness, and uniform-in-$k$ structural obstructions.
 - **[CPU Cluster Pilot & Scalability Guide (`docs/CLUSTER_PILOT.md`)](docs/CLUSTER_PILOT.md)** — Architecture rationale (why CPU cluster over GPU), build instructions, automated strong/weak scaling pilot benchmark (`cluster/pilot_bench.py`), and Slurm array-job deployment (`cluster/slurm_array.sbatch`).
-- **[Original Conjecture & Prime Recurrence (`docs/Pisot-family-conjecture.md`)](docs/Pisot-family-conjecture.md)** — Problem background and prime-recurrence family conjecture.
+- **[Original Conjecture & Prime Recurrence (`docs/Pisot-family-conjecture.md`)](docs/Pisot-family-conjecture.md)** — Problem background, prime-recurrence family conjecture, and near-integer $\beta_k - (k+1) \sim (k+1)^{-6}$ phenomenon.
+- **[Prime Recurrence Construction Proof (`docs/Pisot-prime-family-proof.md`)](docs/Pisot-prime-family-proof.md)** — Inductive proof that every $P_k$ ($k \ge 1$) is an irreducible Pisot polynomial of trace $-k$ and degree $d_k$.
 - **[Mathematical Handoff (`docs/muse-handoff.md`)](docs/muse-handoff.md)** — Certified $L$-cap bounds, $\mathbb{Z}[\omega]$ integrality kills, and half-dimension pipeline derivation.
 
 ---

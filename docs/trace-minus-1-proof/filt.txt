@@ -1,0 +1,50 @@
+# Exact filter: keep octics with 8 distinct real roots, all in (0,inf), >=7 in (0,4);
+# for S>=15 additionally f(4)<0. Uses Sturm sequences over Fractions (own implementation).
+import sys
+from fractions import Fraction as Fr
+def ev(p,x):
+    v=0
+    for a in p: v=v*x+a
+    return v
+def deriv(p):
+    n=len(p)-1; return [a*(n-i) for i,a in enumerate(p[:-1])]
+def rem(f,g):
+    f=[Fr(a) for a in f]
+    while len(f)>=len(g) and any(f):
+        q=f[0]/g[0]
+        for i in range(len(g)): f[i]-=q*g[i]
+        f.pop(0)
+    while f and f[0]==0: f.pop(0)
+    return f
+def sturm(p):
+    s=[[Fr(a) for a in p],[Fr(a) for a in deriv(p)]]
+    while True:
+        r=rem(s[-2],s[-1])
+        if not r: break
+        s.append([-a for a in r])
+    return s
+def V(s,x):
+    vals=[ev(q,x) for q in s]; vals=[v for v in vals if v!=0]
+    return sum((a>0)!=(b>0) for a,b in zip(vals,vals[1:]))
+def Vinf(s,sign):
+    vals=[q[0]*(sign**(len(q)-1)) for q in s]
+    return sum((a>0)!=(b>0) for a,b in zip(vals,vals[1:]))
+def ok(c,S):
+    s=sturm(c)
+    if len(s[-1])!=1: return False         # not squarefree
+    if ev(c,0)==0 or ev(c,4)==0 and False: pass
+    if ev(c,0)==0: return False
+    total=Vinf(s,-1)-Vinf(s,1)
+    pos=V(s,0)-Vinf(s,1)                    # roots in (0,inf)
+    if total!=8 or pos!=8: return False
+    # roots in (0,4]: V(0)-V(4); roots exactly 4 counted if f(4)==0
+    b4=V(s,0)-V(s,4)
+    if ev(c,4)==0: b4-=1                    # want strictly below 4
+    if b4<7: return False
+    if S>=15 and not ev(c,4)<0: return False
+    return True
+for fn in sys.argv[1:]:
+    S=int(fn.strip('mine.txt'))
+    keep=[l for l in open(fn) if ok(list(map(int,l.split())),S)]
+    open('exact%d.txt'%S,'w').writelines(keep)
+    print(fn,sum(1 for _ in open(fn)),'->',len(keep),flush=True)

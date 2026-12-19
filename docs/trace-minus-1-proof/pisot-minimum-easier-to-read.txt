@@ -1,0 +1,460 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1.25in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathpazo}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,booktabs,enumitem}
+\usepackage[hidelinks]{hyperref}
+\linespread{1.08}
+\setlength{\parskip}{0.55em}
+\setlength{\parindent}{0pt}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{remark}\newtheorem*{remark}{Remark}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\Q}{\mathbb{Q}}
+\setlength{\abovedisplayskip}{10pt}
+\setlength{\belowdisplayskip}{10pt}
+
+\title{\Large The minimum degree of a Pisot number\\ with negative trace}
+\author{}
+\date{\small Draft of 18 December 2026 \quad$\cdot$\quad computer-assisted \quad$\cdot$\quad not yet refereed}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}\noindent
+Every Pisot number of negative trace has degree at least sixteen. Together with the example
+of McKee and Smyth, the minimum is exactly sixteen. Each hypothetical example of smaller degree
+is reduced to a pair of octics with positive, interlacing roots. All candidate octics are
+enumerated, and every possible pair is excluded. The enumeration was carried out by two
+independent programs using different methods, and the exclusion by three different tests.
+All of them agree.
+\end{abstract}
+
+%=====================================================================
+\section{Statement}
+
+A \emph{Pisot number} is a real algebraic integer greater than one whose other conjugates all
+lie strictly inside the unit circle. Its \emph{trace} is the sum of the roots of its monic
+minimal polynomial. McKee and Smyth found a Pisot number of degree sixteen and trace minus one,
+and wrote that the smallest possible degree (``perhaps 16?'') remained open \cite[\S9.1]{MS}.
+
+\begin{theorem}
+The smallest degree of a Pisot number with negative trace is
+\[
+\boxed{\;16\;}
+\]
+\end{theorem}
+
+The upper bound is Section~\ref{sec:upper}. Sections~\ref{sec:reduction}--\ref{sec:pairs} prove
+the lower bound.
+
+%=====================================================================
+\section{Reduction to a pair of octics}\label{sec:reduction}
+
+Let $\theta$ be a Pisot number whose minimal polynomial $P$ has degree $d\le 15$ and trace
+$-k$, where $k$ is a positive integer. Then
+\[
+P(x) = x^d + k\,x^{d-1} + \cdots \in \Z[x].
+\]
+Degrees one and two are impossible, because the trace would then be positive. So $d$ is at
+least three. Since $P$ is irreducible and $\theta\neq\pm1$, the constant term of $P$ is
+nonzero and no root of $P$ lies on the unit circle.
+
+Pad $P$ to degree seventeen and form its reflection, difference and sum:
+\[
+F(x) = x^{17-d}P(x),
+\qquad
+F^*(x) = x^{17}F(1/x) = x^{d}P(1/x),
+\]
+\[
+A = F - F^*,
+\qquad
+B = F + F^*.
+\]
+The reflection has degree exactly $d$, which is at most fifteen. So both $A$ and $B$ begin with
+\[
+x^{17} + k\,x^{16}.
+\]
+Since $A$ is anti-reciprocal and $B$ is reciprocal, both of odd degree, they vanish at $1$ and
+$-1$ respectively, and the quotients are monic reciprocal polynomials of degree sixteen. Write
+\[
+t = 2 + x + x^{-1}.
+\]
+Because each $x^j+x^{-j}$ is an integral polynomial in $x+x^{-1}$, there are monic octics
+$a,b\in\Z[t]$ with
+\[
+A = (x-1)\,x^8\,a(t),
+\qquad
+B = (x+1)\,x^8\,b(t).
+\]
+
+\begin{lemma}\label{lem:basic}
+The octics $a$ and $b$ have the following properties.
+\begin{enumerate}[label=\textup{(\arabic*)}, itemsep=0.4em]
+\item Their root sums are
+\[
+S_a = 15-k,
+\qquad
+S_b = 17-k = S_a+2.
+\]
+\item They agree modulo two:
+\[
+a \equiv b \pmod 2.
+\]
+\item They have no common root.
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+For (1), note the identity
+\[
+x^8\,t^{\,8-i} = (x+1)^{2(8-i)}\,x^{i}.
+\]
+Hence the coefficient of $x^{15}$ in the product of $x^8$ and $a(t)$ is $16-S_a$. On the
+other hand,
+\[
+\frac{A}{x-1} = x^{16} + (k+1)\,x^{15} + \cdots,
+\qquad
+\frac{B}{x+1} = x^{16} + (k-1)\,x^{15} + \cdots.
+\]
+Comparing coefficients gives both root sums.
+
+For (2), the difference of $A$ and $B$ is twice the reflection, so $A$ and $B$ agree modulo
+two. The two linear factors also agree modulo two, so the products with $x^8$ agree. The
+substitution is injective modulo two, because the top Laurent term of each power of $t$ has
+coefficient one.
+
+For (3), a common root of $a$ and $b$ lifts to a nonzero $x_0$ with
+\[
+F(x_0) = F^*(x_0) = 0,
+\qquad\text{so}\qquad
+P(x_0) = P(1/x_0) = 0.
+\]
+Irreducibility then makes $P$ divide its own reciprocal, so its roots are closed under
+inversion. With no roots on the circle, $P$ would have as many roots inside as outside. But
+it has one root outside and at least two inside.
+\end{proof}
+
+%=====================================================================
+\section{Location and order of the roots}\label{sec:order}
+
+\begin{proposition}\label{prop:order}
+All roots of $a$ and $b$ are real, positive and simple, and they are arranged as
+\[
+0 < a_1 < b_1 < a_2 < b_2 < \cdots < a_7 < b_7 < a_8,
+\qquad
+b_7 < 4 < b_8.
+\]
+Consequently
+\[
+8 \le S_a \le 14.
+\]
+\end{proposition}
+
+\begin{proof}
+\textbf{Values at $\pm1$.}
+Expanding over the roots, with $\alpha$ running over the other conjugates,
+\[
+P(1) = (1-\theta)\prod_{\alpha}(1-\alpha) < 0,
+\qquad
+P(-1) = (-1)^d\,(1+\theta)\prod_{\alpha}(1+\alpha).
+\]
+Each product is positive, since real conjugates lie in the open interval from $-1$ to $1$ and
+complex ones come in conjugate pairs. Therefore
+\[
+F(1) = P(1) < 0,
+\qquad
+F(-1) = (-1)^{17-d}P(-1) < 0.
+\]
+Evaluating the factorizations of $A$ and $B$ at $x=1$ and $x=-1$ then gives
+\[
+b(4) = P(1) < 0,
+\qquad
+a(0) = -F(-1) > 0.
+\]
+
+\textbf{Winding.}
+Inside the unit disc $F$ has sixteen zeros: the padding zeros at the origin and the conjugates
+other than $\theta$. The reflection has exactly one, namely $1/\theta$. Neither has zeros on
+the circle, and there
+\[
+F^*(x) = x^{17}\,\overline{F(x)},
+\qquad
+\left|\frac{F}{F^*}\right| = 1.
+\]
+By the argument principle the quotient winds fifteen times around the origin. By conjugation
+symmetry, its argument increases by $15\pi$ along the upper semicircle.
+
+On that semicircle define
+\[
+G(\vartheta) = e^{-17i\vartheta/2}\,F\!\left(e^{i\vartheta}\right),
+\qquad 0 \le \vartheta \le \pi .
+\]
+It never vanishes, the quotient above equals $G/\overline{G}$, and the factorizations of $A$
+and $B$ give
+\[
+\operatorname{Re} G = \cos\tfrac{\vartheta}{2}\; b(2+2\cos\vartheta),
+\qquad
+\operatorname{Im} G = \sin\tfrac{\vartheta}{2}\; a(2+2\cos\vartheta).
+\]
+Take a continuous argument $\varphi$ of $G$. Since $G(0)=F(1)$ is negative,
+\[
+\varphi(0) = \pi,
+\qquad
+\varphi(\pi) = \pi + \tfrac{15\pi}{2}.
+\]
+
+\textbf{Crossings.}
+For each $j$ put
+\[
+L_j = \pi + \tfrac{j\pi}{2}.
+\]
+Because $a$ and $b$ are nonzero polynomials, $\varphi$ takes the value $L_j$ only finitely
+often. Proceeding upward from $j=1$ to $j=14$, choose a point after the previous one where
+$\varphi - L_j$ changes sign from negative to positive. Since $G$ never vanishes, the
+component of $G$ perpendicular to the ray at angle $L_j$ changes sign there. That component is
+the real part for odd $j$ and the imaginary part for even $j$. Neither half-angle factor
+vanishes inside the interval, so $b$ (odd $j$) or $a$ (even $j$) has a root of odd multiplicity
+at the corresponding value of $t$. These values decrease strictly:
+\[
+4 > t_1 > t_2 > \cdots > t_{14} > 0.
+\]
+So $b$ has seven distinct roots of odd multiplicity and $a$ has seven, alternating, with $a$
+smallest. A triple root would need degree nine, so all fourteen are simple. The eighth root of
+each octic is then real and distinct from the others.
+
+\textbf{The eighth roots.}
+Since $b(4)<0$, the last root of $b$ exceeds four. At consecutive selected roots of $b$ the
+argument differs by $\pi$, so the imaginary part of $G$, and hence $a$, changes sign between
+them. The same is true between $t=0$ and the first selected root of $b$, which correspond to
+levels $L_{15}$ and $L_{13}$. Therefore each of the seven disjoint intervals
+\[
+(0,b_1),\ (b_1,b_2),\ \ldots,\ (b_6,b_7)
+\]
+contains an odd number of roots of $a$, hence exactly one. The last root of $a$ is not
+negative, because $a(0)>0$; it is not inside these intervals, by parity; and it is not a root
+of $b$, by Lemma~\ref{lem:basic}. So it lies beyond the seventh root of $b$.
+
+Finally, $a(0)$ is a positive integer, so the arithmetic--geometric mean inequality gives
+\[
+S_a \;\ge\; 8\,a(0)^{1/8} \;\ge\; 8,
+\qquad
+S_a = 15-k \;\le\; 14. \qedhere
+\]
+\end{proof}
+
+\begin{remark}
+No order between the eighth roots of $a$ and $b$ is needed.
+\end{remark}
+
+%=====================================================================
+\section{Enumeration of candidates}\label{sec:enum}
+
+For each root sum $S$ define two families of monic integer octics.
+\[
+\mathcal A_S \;=\;
+\left\{\, f \;:\;
+\begin{array}{l}
+\text{eight distinct positive real roots, summing to } S,\\[2pt]
+\text{at least seven of them strictly below } 4
+\end{array}
+\right\},
+\qquad 8 \le S \le 14,
+\]
+\[
+\mathcal B_S \;=\;
+\left\{\, f \;:\;
+\begin{array}{l}
+\text{eight distinct positive real roots, summing to } S,\\[2pt]
+\text{exactly seven of them below } 4, \text{ and } f(4) < 0
+\end{array}
+\right\},
+\qquad S \in \{15, 16\}.
+\]
+By Proposition~\ref{prop:order}, the octic $a$ lies in the first family, and when its root sum
+is thirteen or fourteen, $b$ lies in the second family with root sum two larger.
+
+\begin{proposition}\label{prop:lists}
+The families have the following sizes.
+\begin{center}
+\begin{tabular}{lccccc}
+\toprule
+Root sum & 8 to 12 & 13 & 14 & 15 & 16\\
+\midrule
+Family & $\mathcal A$ & $\mathcal A$ & $\mathcal A$ & $\mathcal B$ & $\mathcal B$\\
+Size & 0 & 10 & 227 & 2{,}792 & 25{,}338\\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{proposition}
+
+These lists were computed twice, by programs sharing no code. Both use the chain of normalized
+derivatives
+\[
+g_k = \frac{f^{(8-k)}}{(8-k)!},
+\qquad k = 1, \dots, 8,
+\]
+fixing one coefficient per level. By Rolle's theorem each $g_k$ must have distinct positive
+real roots, at least $k-1$ of them below four.
+
+\textbf{Method I} (exact integer arithmetic). Coefficients range over the Maclaurin box
+\[
+1 \;\le\; e_i \;\le\; \left\lfloor \binom{8}{i}\Big(\frac{S}{8}\Big)^{i} \right\rfloor .
+\]
+Branches are pruned by three necessary tests: a sign test at four, the Laguerre inequality
+\[
+(k-1)\,g_k'^{\,2} - k\,g_k\,g_k'' \;\ge\; 0
+\]
+on a grid of thirty-three points, which is linear in the undecided constant term, and a signed
+Sturm sequence. Overflow is ruled out by explicit bounds and checked arithmetic.
+
+\textbf{Method II} (interlacing intervals, then exact filtering). Since the derivative of
+$g_k$ is a multiple of $g_{k-1}$, write $g_k = h + c$ and let $r_1<\cdots<r_{k-1}$ be the roots
+of $g_{k-1}$. Then $g_k$ has $k$ distinct positive roots exactly when
+\[
+(-1)^{k-i}\big(h(r_i) + c\big) > 0 \quad (1 \le i \le k-1),
+\qquad
+(-1)^k c > 0 .
+\]
+This pins the integer $c$ to an interval, computed in extended precision and widened to absorb
+rounding, so the output is a superset. Every output octic is then tested exactly, with Sturm
+sequences over $\Q$, against the definition of the family.
+
+The two methods produce the same sets, row for row.
+
+%=====================================================================
+\section{Exclusion of all pairs}\label{sec:pairs}
+
+It remains to exclude every pair with
+\[
+a \in \mathcal A_{S},
+\qquad
+b \in \mathcal B_{S+2},
+\qquad
+a \equiv b \pmod 2,
+\qquad
+S \in \{13, 14\}.
+\]
+Three independent tests were applied to every such pair.
+
+\textbf{Test 1: counting above a cut.}
+After discarding pairs with a common factor, find a dyadic rational $q$ between zero and four
+with
+\[
+\#\{\, i : b_i > q \,\} \;-\; \#\{\, i : a_i > q \,\} \;\notin\; \{0, 1\}.
+\]
+This contradicts Proposition~\ref{prop:order}, also when $q$ is itself a root. Writing
+$q=u/v$, the counts are exact by Descartes' rule applied to
+\[
+v^8 f\!\left(\frac{X+u}{v}\right),
+\]
+because Descartes' rule is exact for real-rooted polynomials once zero roots are removed.
+Denominators up to thirty-two sufficed.
+
+\textbf{Test 2: Schur--Cohn inertia.}
+Rebuild the padded polynomial as half of the sum of $A$ and $B$, and strip powers of $x$ to
+obtain $p$ of degree $n$. Form the symmetric matrix $H$ defined by
+\[
+\sum_{i,j=0}^{n-1} H_{ij}\, z^i w^j
+\;=\;
+\frac{p^*(z)\,p^*(w) - p(z)\,p(w)}{1 - zw}.
+\]
+When $p$ is squarefree with no roots on the circle and no reciprocal pair, $H$ is nonsingular
+and its number of negative eigenvalues equals the number of roots outside the circle. A genuine
+minimal polynomial would give exactly one. Exact symmetric elimination finds either two
+negative directions or a singular matrix.
+
+\textbf{Test 3: certified roots.}
+Using ball arithmetic, compute certified enclosures for the roots of $a$, of $b$ and of $p$.
+Check the order of Proposition~\ref{prop:order} directly, and count the roots of $p$ outside
+the circle.
+
+\begin{center}
+\begin{tabular}{crrrr}
+\toprule
+$S_a$ & Pairs & Common factor & Wrong order & Survivors\\
+\midrule
+13 & 722 & 721 & 1 & 0\\
+14 & 82{,}315 & 76{,}623 & 5{,}692 & 0\\
+\bottomrule
+\end{tabular}
+
+\smallskip
+{\small Tests 1 and 3 give identical splits.}
+
+\bigskip
+\begin{tabular}{crrr}
+\toprule
+$S_a$ & Two negative directions & Singular & Survivors\\
+\midrule
+13 & 635 & 87 & 0\\
+14 & 78{,}334 & 3{,}981 & 0\\
+\bottomrule
+\end{tabular}
+
+\smallskip
+{\small Test 2.}
+\end{center}
+
+In Test 3, every pair with a common factor produces a polynomial with a root on the unit circle.
+Every coprime pair produces one with an odd number of roots outside the circle, never exactly
+one. For root sum fourteen the counts are:
+\begin{center}
+\begin{tabular}{lcccccc}
+\toprule
+Roots outside & 3 & 5 & 7 & 9 & 11 & 13\\
+\midrule
+Pairs & 150 & 990 & 2{,}007 & 1{,}818 & 651 & 76\\
+\bottomrule
+\end{tabular}
+\end{center}
+For root sum thirteen the single coprime pair has nine roots outside. This completes the lower
+bound.
+
+%=====================================================================
+\section{The upper bound}\label{sec:upper}
+
+The polynomial of McKee and Smyth \cite[\S9.1]{MS} is
+\[
+\begin{aligned}
+W(x) = {}& x^{16} + x^{15} - x^{14} - 4x^{13} - 6x^{12} - 7x^{11} - 7x^{10} - 7x^{9} - 6x^{8}\\
+&{} - 4x^{7} - 2x^{6} - x^{5} + x^{3} + 2x^{2} + 2x + 1 .
+\end{aligned}
+\]
+It is squarefree modulo three, its Schur--Cohn matrix is nonsingular with exactly one negative
+direction, and
+\[
+W(1) = -37 .
+\]
+So exactly one root lies outside the unit circle. It is real, and since $W(1)<0$ it exceeds
+one. Certified computation gives
+\[
+\theta = 2.0155605855859840\ldots,
+\qquad
+\max_{\alpha\neq\theta}\,|\alpha| < 0.9909 .
+\]
+A monic integer factor not containing $\theta$ would have all its roots inside the circle, so
+its constant term would be a nonzero integer of absolute value below one. Hence $W$ is
+irreducible, and $\theta$ is a Pisot number of degree sixteen and trace minus one.
+
+%=====================================================================
+\section{Reproducibility}
+
+Source code, logs and the coefficient lists accompany this note.
+\begin{itemize}[itemsep=0.2em]
+\item Method I: \texttt{Enumerate.cs}, \texttt{Interlace.py}, \texttt{Verify.py}.
+\item Method II: \texttt{enum.c}, \texttt{filt.py}, \texttt{pairs.py} (the last uses python-flint).
+\end{itemize}
+Method II runs on any system with a C compiler and Python~3.
+
+\begin{thebibliography}{9}
+\bibitem{MS} J.~McKee and C.~Smyth, \emph{Salem numbers and Pisot numbers via interlacing},
+Canad.\ J.\ Math.\ \textbf{64} (2012), 345--367.
+\bibitem{M} J.~McKee, \emph{Families of Pisot numbers with negative trace}, Acta Arith.\
+\textbf{93} (2000), 373--385.
+\end{thebibliography}
+
+\end{document}

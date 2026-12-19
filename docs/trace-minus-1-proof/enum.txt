@@ -1,0 +1,46 @@
+// Independent enumeration: monic integer octics with 8 distinct positive real roots,
+// at least 7 of them < 4. Recursion over normalized derivatives g_k = f^{(8-k)}/(8-k)!,
+// whose constant term range is fixed exactly by interlacing with roots of g_{k-1}.
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+typedef long double R;
+static long long B[9][9]; static long long c[9]; static int S;
+static R rt[9][9]; // rt[k][0..k-1] roots of g_k
+static long flags=0, nodes[9], leaves=0; static FILE*out;
+static long long gk[9];
+static R ev(const long long*g,int k,R x){R v=g[0];for(int i=1;i<=k;i++)v=v*x+g[i];return v;}
+static R root_in(const long long*g,int k,R lo,R hi){
+  R flo=ev(g,k,lo);
+  for(int it=0;it<200;it++){R m=(lo+hi)/2; if(m<=lo||m>=hi)break; R fm=ev(g,k,m);
+    if(fm==0)return m; if((fm>0)==(flo>0)){lo=m;flo=fm;}else hi=m;}
+  return (lo+hi)/2;}
+static void visit(int k){
+  long long g[9]; for(int i=0;i<k;i++)g[i]=B[8-i][k-i]*c[i]; g[k]=0;
+  // conditions: (-1)^(k-i) (h(r_i)+c) > 0, i=1..k-1 (r_i = rt[k-1][i-1]); (-1)^k c > 0
+  R L=-1e30L,U=1e30L; int zl=(k%2==0); if(k%2==0)L=0; else U=0;
+  for(int i=1;i<=k-1;i++){R h=ev(g,k,rt[k-1][i-1]); if((k-i)%2==0){if(-h>L)L=-h;}else{if(-h<U)U=-h;}}
+  if(L>=U)return;
+  long long lo=(long long)ceill(L-1e-6L), hi=(long long)floorl(U+1e-6L);
+  for(long long cc=lo;cc<=hi;cc++){
+    R eps=1e-7L*(1+fabsl(cc));
+    if(cc!=0 && (fabsl(cc-L)<eps||fabsl(cc-U)<eps)){flags++; }
+    if(cc==0)continue; // exact sign condition; widened range otherwise kept (superset)
+    g[k]=cc; c[k]=cc/B[8-k][0]; // B[8-k][0]=1 so c[k]=cc
+    // roots of g_k
+    R prev=0; for(int i=0;i<k;i++){R hiB=(i<k-1)?rt[k-1][i]:( (R)k*S/8+1); rt[k][i]=root_in(g,k,prev,hiB); prev=(i<k-1)?rt[k-1][i]:0;}
+    if(k>=2){R x=rt[k][k-2]; if(fabsl(x-4)<1e-9L){flags++;} if(!(x<4+1e-9L))continue;}
+    nodes[k]++;
+    if(k==8){ int ok=1; if(S>=15){long long v=0;for(int i=0;i<=8;i++)v=v*4+c[i]; if(!(v<0))ok=0;}
+      if(ok){leaves++; for(int i=0;i<=8;i++)fprintf(out,"%lld%c",c[i],i<8?' ':'\n');}}
+    else visit(k+1);
+  }
+}
+int main(int argc,char**argv){
+  for(int i=0;i<=8;i++){B[i][0]=B[i][i]=1;for(int j=1;j<i;j++)B[i][j]=B[i-1][j]+B[i-1][j-1];}
+  for(S=atoi(argv[1]);S<=atoi(argv[2]);S++){
+    char fn[64];sprintf(fn,"mine%d.txt",S);out=fopen(fn,"w");
+    for(int i=0;i<9;i++)nodes[i]=0; leaves=0;
+    c[0]=1;c[1]=-S; rt[1][0]=(R)S/8; visit(2); fclose(out);
+    printf("S=%d leaves=%ld nodes:",S,leaves);for(int i=2;i<=8;i++)printf(" %ld",nodes[i]);printf(" flags=%ld\n",flags);fflush(stdout);
+  }}
