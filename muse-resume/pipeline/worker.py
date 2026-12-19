@@ -19,6 +19,7 @@ L caps modes (--caps-mode):
 --assume-large-L-caps kept as alias for --caps-mode large.
 """
 import argparse, concurrent.futures, json, os, time
+import stage2
 from stage1 import A_poly, write_progress
 from stage2 import (run_case, amgm_filter, ceiling, degree_d,
                     cleanup_qcache, process_one_subtask, split_result,
@@ -29,7 +30,12 @@ RESULTS = os.path.join(BASE, 'stage2_results.jsonl')
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--t-max', type=int, default=17)
+    ap.add_argument('--trace-k', type=int, default=2,
+                    help='negative trace k (default 2 for trace -2; use 1 for trace -1 benchmark)')
+    ap.add_argument('--d-max', type=int, default=0,
+                    help='max polynomial degree d to search (0=auto: 37 for trace -2, 15 for trace -1)')
+    ap.add_argument('--t-max', type=int, default=0,
+                    help='max half-degree t (0=auto: 17 for trace -2, 7 for trace -1)')
     ap.add_argument('--assume-large-L-caps', action='store_true')
     ap.add_argument('--caps-mode', choices=['none','claimed','certified','weaker','large'],
                     default='none')
@@ -49,22 +55,43 @@ def main():
                     help='stop after N subtasks (0=run to completion; '
                          'for bounded tests)')
     args = ap.parse_args()
+    trace_k = args.trace_k
+    d_max = args.d_max or (37 if trace_k == 2 else (15 if trace_k == 1 else 37))
+    t_max = args.t_max or (17 if trace_k == 2 else (7 if trace_k == 1 else 17))
+    if trace_k != 2:
+        # Isolate non-trace-2 runs (e.g., trace -1 benchmark) from trace -2 ledgers/checkpoints!
+        results_path = os.path.join(BASE, f'stage2_results_tr{trace_k}.jsonl')
+        stage2.CKPT_DIR = os.path.join(BASE, f'stage2_checkpoint_tr{trace_k}')
+    else:
+        results_path = RESULTS
     t0 = time.time()
     # Stage A exact check
-    A = A_poly([2, 3, 5, 7, 11, 13])
-    kill = amgm_filter('B', A, 37, 1)
-    ctrl = amgm_filter('A', A, 38, 1)
-    write_progress('stageA_zw_kill_check', time.time() - t0, 0, 0, 0,
-                   f'd37B_F0_LB_surv={kill}\nd38A_F0_LB_surv={ctrl}\n')
-    print('d37B kill check (F0,LB,survivor):', kill, flush=True)
-    print('d38A control (F0,LB,survivor):', ctrl, flush=True)
+    if trace_k == 2:
+        A = A_poly([2, 3, 5, 7, 11, 13])
+        kill = amgm_filter('B', A, 37, 1, trace_k=2)
+        ctrl = amgm_filter('A', A, 38, 1, trace_k=2)
+        write_progress('stageA_zw_kill_check', time.time() - t0, 0, 0, 0,
+                       f'd37B_F0_LB_surv={kill}\nd38A_F0_LB_surv={ctrl}\n')
+        print('d37B kill check (F0,LB,survivor):', kill, flush=True)
+        print('d38A control (F0,LB,survivor):', ctrl, flush=True)
+    elif trace_k == 1:
+        A1 = A_poly([2, 3, 5, 7])
+        ctrl1 = amgm_filter('A', A1, 16, 1, trace_k=1)
+        kill1 = amgm_filter('B', A1, 15, 1, trace_k=1)
+        print('trace -1 d16A control (F0,LB,survivor):', ctrl1, flush=True)
+        print('trace -1 d15B check   (F0,LB,survivor):', kill1, flush=True)
     done = set()
-    if os.path.exists(RESULTS):
-        for ln in open(RESULTS):
+    if os.path.exists(results_path):
+        for ln in open(results_path):
             if ln.strip():
                 r = json.loads(ln)
                 done.add((r['case'], r['t'], r['delta'], r['L']))
     caps_mode = 'large' if args.assume_large_L_caps else args.caps_mode
+    if trace_k != 2 and caps_mode != 'none':
+        raise SystemExit(
+            f'ERROR: --caps-mode {caps_mode} is specific to trace -2; '
+            f'use --caps-mode none for --trace-k {trace_k} (unconditional).'
+        )
     # degree-dependent L caps by dmax row: (A,B); apply row with smallest dmax>=d
     CLAIMED = [(22,6,9),(25,9,10),(28,9,12),(30,11,13),(32,11,13),
                (34,12,14),(35,13,14),(36,13,15),(37,14,15)]
@@ -77,20 +104,20 @@ def main():
         for dmax,ca,cb in table:
             if d <= dmax: return ca if case=='A' else cb
         return 60
-    print('caps_mode=',caps_mode,flush=True)
+    print(f'trace_k={trace_k} d_max={d_max} t_max={t_max} caps_mode={caps_mode}', flush=True)
     tasks_done = len(done)
     total_candidates = 0
     # Task order (t, L, case, delta): A-delta1 immediately precedes its
     # B-delta0 qcache twin; different cases/L interleave in the window.
     pending = []
-    for t in range(1, args.t_max + 1):
+    for t in range(1, t_max + 1):
         for L in range(2, 61):
             for case in 'AB':
                 for delta in (0, 1):
                     if L > l_cap(case, degree_d(case, t, delta)):
                         continue
-                    if ceiling(case, t, delta, L) <= 0 or \
-                            degree_d(case, t, delta) > 37:
+                    if ceiling(case, t, delta, L, trace_k=trace_k) <= 0 or \
+                            degree_d(case, t, delta) > d_max:
                         continue
                     key = (case, t, delta, L)
                     if key not in done:
@@ -107,10 +134,10 @@ def main():
         case, t, delta, L = key
         try:
             status, state = process_one_subtask(
-                case, t, delta, L, sub_timeout=args.sub_timeout)
+                case, t, delta, L, sub_timeout=args.sub_timeout, trace_k=trace_k)
             return key, status, state, None
         except EnumTimeout as e:
-            return key, 'enum_timeout', load_or_init_split(case, t, delta, L), e
+            return key, 'enum_timeout', load_or_init_split(case, t, delta, L, trace_k=trace_k), e
         except Exception as e:
             return key, 'error', None, e
 
@@ -160,16 +187,16 @@ def main():
                       f"splits={state['splits']} Q={state['Q_count']} "
                       f"surv={len(state['survivors'])}", flush=True)
                 if status in ('complete', 'cache_complete'):
-                    r = split_result(state)
+                    r = split_result(state, trace_k=trace_k)
                     total_candidates += len(r['survivors'])
-                    with open(RESULTS, 'a') as f:
+                    with open(results_path, 'a') as f:
                         f.write(json.dumps(r) + '\n'); f.flush()
                         os.fsync(f.fileno())
                     tasks_done += 1
                     active.remove(key)
                     cleanup_split(case, t, delta, L)
                     if not (case == 'A' and delta == 1):
-                        cleanup_qcache(t, L, ceiling(case, t, delta, L))
+                        cleanup_qcache(t, L, ceiling(case, t, delta, L, trace_k=trace_k))
                     print(key, 'COMPLETE Q', r['Q_count'], 'surv',
                           len(r['survivors']), r['stderr'], flush=True)
                 if args.max_subtasks and subtasks_run >= args.max_subtasks:

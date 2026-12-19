@@ -184,15 +184,15 @@ def smyth_y_lower_bound(t_rem, L_rem):
     return best
 
 
-def ceiling_frac(case, t, delta, L):
+def ceiling_frac(case, t, delta, L, trace_k=2):
     if case == 'A':
-        return Fraction(4 * t + 2 * delta - 6 - L, 2)
-    return Fraction(4 * t + 2 * delta - 4 - L, 2)
+        return Fraction(4 * t + 2 * delta - 2 * (trace_k + 1) - L, 2)
+    return Fraction(4 * t + 2 * delta - 2 * trace_k - L, 2)
 
 
-def branch_plan(case, t, delta, L):
+def branch_plan(case, t, delta, L, trace_k=2):
     """Partition (case, t, delta, L) into disjoint factor-branches S."""
-    ceil = ceiling_frac(case, t, delta, L)
+    ceil = ceiling_frac(case, t, delta, L, trace_k=trace_k)
     if ceil <= 0:
         return []
     branches = []
@@ -249,16 +249,17 @@ def branch_plan(case, t, delta, L):
     return branches
 
 
-def run_task_factored(case, t, delta, L, timeout=300):
+def run_task_factored(case, t, delta, L, timeout=300, trace_k=2):
     """Execute a (case, t, delta, L) task via factor-branching using enum_q
     and stage2.filter_lines (requires Linux enum_q binary + stage2 deps)."""
     import stage2
-    branches = branch_plan(case, t, delta, L)
+    branches = branch_plan(case, t, delta, L, trace_k=trace_k)
     all_Q_lines = []
     enum_q_bin = stage2.ENUM_Q
     env = dict(os.environ)
     # Q_rem has reduced (t_rem, L_rem), so enum_q must run in RAW mode!
     env['ENUM_Q_MODE'] = 'RAW'
+    env['ENUM_Q_TRACE'] = str(trace_k)
     for br in branches:
         st = br['status']
         if st in ('PRUNED_CEIL', 'PRUNED_SMYTH'):
@@ -281,13 +282,15 @@ def run_task_factored(case, t, delta, L, timeout=300):
                 continue
             Q_full = poly_mul_desc(br['Q_S'], Qr)
             all_Q_lines.append(' '.join(map(str, Q_full)))
-    surv, stats = stage2.filter_lines(case, t, delta, L, all_Q_lines)
-    return {'case': case, 't': t, 'delta': delta, 'L': L,
+    surv, stats = stage2.filter_lines(case, t, delta, L, all_Q_lines, trace_k=trace_k)
+    return {'case': case, 't': t, 'delta': delta, 'L': L, 'trace_k': trace_k,
             'Q_count': len(all_Q_lines), 'survivors': surv, 'stats': stats}
 
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
+    ap.add_argument('--trace-k', type=int, default=2,
+                    help='negative trace k (default 2 for trace -2; use 1 for trace -1)')
     ap.add_argument('--verify-aux', action='store_true')
     ap.add_argument('--plan', nargs=4, metavar=('CASE', 'T', 'DELTA', 'L'))
     ap.add_argument('--run', nargs=4, metavar=('CASE', 'T', 'DELTA', 'L'))
@@ -299,8 +302,9 @@ if __name__ == '__main__':
             print(f'  [{label:8s}] lam={lam:.9f} (2-lam={2 - lam:.9f}), C={C:.4f} | weights={wmap}')
     if args.plan:
         case, t, delta, L = args.plan[0], int(args.plan[1]), int(args.plan[2]), int(args.plan[3])
-        brs = branch_plan(case, t, delta, L)
-        print(f'Factor-branch plan for ({case}, t={t}, delta={delta}, L={L}), ceil={float(ceiling_frac(case,t,delta,L)):.2f}:')
+        brs = branch_plan(case, t, delta, L, trace_k=args.trace_k)
+        cval = float(ceiling_frac(case, t, delta, L, trace_k=args.trace_k))
+        print(f'Factor-branch plan for ({case}, t={t}, delta={delta}, L={L}, trace=-{args.trace_k}), ceil={cval:.2f}:')
         print(f'  Total valid subsets={len(brs)}')
         for b in brs:
             if b['status'] in ('PRUNED_CEIL', 'PRUNED_SMYTH'):
@@ -312,5 +316,5 @@ if __name__ == '__main__':
         print(f'  Active branches: {active} / {len(brs)} (pruned: {pruned_s} Smyth, {pruned_c} ceiling)')
     if args.run:
         case, t, delta, L = args.run[0], int(args.run[1]), int(args.run[2]), int(args.run[3])
-        res = run_task_factored(case, t, delta, L, timeout=args.timeout)
+        res = run_task_factored(case, t, delta, L, timeout=args.timeout, trace_k=args.trace_k)
         print(json.dumps(res, indent=2))

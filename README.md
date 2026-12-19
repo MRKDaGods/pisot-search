@@ -57,5 +57,14 @@ All existing ledger completions (`stage2_results.jsonl`, `stage2_checkpoint/spli
 
 ### Trace −1 Benchmark Controls ($D(1) = 16$)
 
-- **`enum_r2` / `enum_u2` (already fully general):** run `(m=8, S=14, req=0)` (`T=2`) for trace $-1, d \le 15$ (known exact count: 227 $a$-candidates) or `m=8, S=13/15/16` (known counts: `10, 227, 2792, 25338`).
-- **`enum_q` (now general via `ENUM_Q_TRACE`):** set `ENUM_Q_TRACE=1` alongside `ENUM_Q_MODE=A1` (default `ENUM_Q_TRACE=2`) to benchmark in-tree `whole_lb` + Schur $[0,4]$ + $w/u$ prunes against the trace $-1$ case ($D(1) = 16$, unique $L=1$ witness $A = [2][3][5][7]$ at $t=6$).
+Run the full isolated trace $-1$ benchmark (zero writes to trace $-2$ ledgers/checkpoints):
+```bash
+cd muse-resume/pipeline
+python3 bench_trace1.py                # full Stage-2 (L>=2, d<=15, RAW vs OPT), factor_branch cross-check, & old_racer m=8
+python3 bench_trace1.py --d-max 16     # also include degree 16 L >= 2
+```
+Or run the multi-core worker directly in isolated trace $-1$ mode (writes to `stage2_results_tr1.jsonl` / `stage2_checkpoint_tr1/`):
+```bash
+cd muse-resume/pipeline
+python3 worker.py --trace-k 1 --caps-mode none --workers 8 --window 8
+```

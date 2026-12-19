@@ -29,10 +29,10 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
 CKPT_DIR = os.path.join(BASE, 'stage2_checkpoint')
 
-def ceiling(case, t, delta, L):
+def ceiling(case, t, delta, L, trace_k=2):
     if case == 'A':
-        return Fraction(4 * t + 2 * delta - 6 - L, 2)
-    return Fraction(4 * t + 2 * delta - 4 - L, 2)
+        return Fraction(4 * t + 2 * delta - 2 * (trace_k + 1) - L, 2)
+    return Fraction(4 * t + 2 * delta - 2 * trace_k - L, 2)
 
 def degree_d(case, t, delta):
     return 2 * t + delta + (3 if case == 'A' else 2)
@@ -73,13 +73,13 @@ def phi3_integrality_lb(case, A, D):
     g = gcd(coeffs[0], coeffs[1])
     return mp.mpf(2) / g if g else None
 
-def amgm_filter(case, A, d, L):
+def amgm_filter(case, A, d, L, trace_k=2):
     a1 = int(A.nth(1))
     if case == 'A':
-        F0 = Fraction(2 * a1, L * L) - Fraction(6, L) - 1
+        F0 = Fraction(2 * a1, L * L) - Fraction(2 * (trace_k + 1), L) - 1
         D = Poly(z * (z - 1) * A.as_expr(), z, domain=ZZ)
     else:
-        F0 = Fraction(2 * a1, L * L) - Fraction(4, L) - 1
+        F0 = Fraction(2 * a1, L * L) - Fraction(2 * trace_k, L) - 1
         D = Poly(-z * A.as_expr(), z, domain=ZZ)
     if F0 <= 0:
         return float(F0), None, False
@@ -147,15 +147,15 @@ def disc_Q(Qc):
     res = _bareiss_det(M)
     return ((-1) ** (t * (t - 1) // 2)) * res // Qc[0]
 
-def whole_lb(Qc, case, delta, L, d):
+def whole_lb(Qc, case, delta, L, d, trace_k=2):
     """(F0 Fraction, lb float, extra Fraction, P_rest Fraction) or None
     if degenerate (disc/Q0/Q4 = 0) -> caller must use exact filter."""
     t = len(Qc) - 1
     a1 = 2 * t * L + Qc[1] + (L if delta else 0)
     if case == 'A':
-        F0 = Fraction(2 * a1, L * L) - Fraction(6, L) - 1
+        F0 = Fraction(2 * a1, L * L) - Fraction(2 * (trace_k + 1), L) - 1
     else:
-        F0 = Fraction(2 * a1, L * L) - Fraction(4, L) - 1
+        F0 = Fraction(2 * a1, L * L) - Fraction(2 * trace_k, L) - 1
     Q0 = abs(Qc[-1])
     Q4 = abs(sum(c * 4 ** (t - i) for i, c in enumerate(Qc)))
     disc = abs(disc_Q(Qc))
@@ -176,9 +176,9 @@ def whole_lb(Qc, case, delta, L, d):
     lb = E * exp((-d * log(L) - logP) / E) + float(extra)
     return F0, lb, extra, P_rest
 
-def prefilter_rejects(Qc, case, delta, L, d):
+def prefilter_rejects(Qc, case, delta, L, d, trace_k=2):
     """True only if whole bound provably exceeds F0 (margin/exact)."""
-    w = whole_lb(Qc, case, delta, L, d)
+    w = whole_lb(Qc, case, delta, L, d, trace_k=trace_k)
     if w is None:
         return False
     F0, lb, extra, P_rest = w
@@ -206,7 +206,7 @@ class EnumTimeout(Exception):
         self.t, self.L, self.ceil = t, L, ceil
         self.timeout, self.spec = timeout, spec
 
-def filter_lines(case, t, delta, L, lines):
+def filter_lines(case, t, delta, L, lines, trace_k=2):
     """AM-GM filter a batch of Q lines -> (survivors, stats)."""
     d = degree_d(case, t, delta)
     survivors = []
@@ -216,13 +216,13 @@ def filter_lines(case, t, delta, L, lines):
         # Exact mod-2 theorem: case B, even d (delta==0) => 2|Q(0) (and Q(4)==Q(0) mod 4).
         if case == 'B' and d % 2 == 0 and Qc[-1] % 2 != 0:
             stats['mod2_rejected'] += 1
-        elif prefilter_rejects(Qc, case, delta, L, d):
+        elif prefilter_rejects(Qc, case, delta, L, d, trace_k=trace_k):
             stats['prefilter_rejected'] += 1
         else:
             stats['exact_checked'] += 1
             A = reconstruct_A(Qc, delta)
             assert int(A.LC()) == L, (Qc, A)
-            F0, lb, surv = amgm_filter(case, A, d, L)
+            F0, lb, surv = amgm_filter(case, A, d, L, trace_k=trace_k)
             if surv:
                 survivors.append(
                     {'Q': Qc,
@@ -251,7 +251,7 @@ def _enum_q_mode(case, delta):
         return 'A1B0'
     return f'{case}{delta}'
 
-def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None):
+def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None, trace_k=2):
     """Q lines for (t,L,ceiling); A1 and B0 share identical enumeration.
     Returns (lines, stderr, from_cache)."""
     if use_cache:
@@ -264,6 +264,7 @@ def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None):
     env = dict(os.environ)
     if mode:
         env['ENUM_Q_MODE'] = mode
+    env['ENUM_Q_TRACE'] = str(trace_k)
     try:
         proc = subprocess.run([ENUM_Q, str(t), str(L), str(ceil.numerator),
                                str(ceil.denominator)],
@@ -281,14 +282,15 @@ def cleanup_qcache(t, L, ceil):
     except OSError:
         pass
 
-def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000):
-    ceil = ceiling(case, t, delta, L)
+def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_k=2, d_max=37, mode_override=None):
+    ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     d = degree_d(case, t, delta)
-    if ceil <= 0 or d > 37:
+    if ceil <= 0 or d > d_max:
         return None
     t0 = time.time()
+    mode = mode_override if mode_override is not None else _enum_q_mode(case, delta)
     lines, stderr, from_cache = _get_Q_lines(
-        t, L, ceil, timeout, checkpoint, mode=_enum_q_mode(case, delta))
+        t, L, ceil, timeout, checkpoint, mode=mode, trace_k=trace_k)
     survivors = []
     stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
     start = 0
@@ -307,13 +309,13 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000):
         # Exact mod-2 theorem: case B, d even (delta==0) => 2|Q(0) (and Q(4)==Q(0) mod 4).
         if case == 'B' and d % 2 == 0 and Qc[-1] % 2 != 0:
             stats['mod2_rejected'] += 1
-        elif prefilter_rejects(Qc, case, delta, L, d):
+        elif prefilter_rejects(Qc, case, delta, L, d, trace_k=trace_k):
             stats['prefilter_rejected'] += 1
         else:
             stats['exact_checked'] += 1
             A = reconstruct_A(Qc, delta)
             assert int(A.LC()) == L, (Qc, A)
-            F0, lb, surv = amgm_filter(case, A, d, L)
+            F0, lb, surv = amgm_filter(case, A, d, L, trace_k=trace_k)
             if surv:
                 survivors.append(
                     {'Q': Qc,
@@ -360,7 +362,7 @@ def _split_spec(spec, t, L, ceil):
             return [a, b]
     return None
 
-def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None):
+def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None, trace_k=2):
     args = [ENUM_Q, str(t), str(L), str(ceil.numerator),
             str(ceil.denominator)]
     if spec is not None:
@@ -369,6 +371,7 @@ def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None):
     env = dict(os.environ)
     if mode:
         env['ENUM_Q_MODE'] = mode
+    env['ENUM_Q_TRACE'] = str(trace_k)
     try:
         proc = subprocess.run(args, env=env, capture_output=True, text=True,
                               timeout=timeout)
@@ -384,7 +387,7 @@ def _split_state_path(case, t, delta, L):
 def _parts_dir(case, t, delta, L):
     return os.path.join(CKPT_DIR, f'qparts_{case}_t{t}_d{delta}_L{L}')
 
-def load_or_init_split(case, t, delta, L):
+def load_or_init_split(case, t, delta, L, trace_k=2):
     """Checkpointed split-task state.  Initial queue: E1 exact
     (descending, heavy end first) x E2 chunks."""
     os.makedirs(CKPT_DIR, exist_ok=True)
@@ -394,7 +397,7 @@ def load_or_init_split(case, t, delta, L):
             return json.load(open(path))
         except (ValueError, OSError):
             pass
-    ceil = ceiling(case, t, delta, L)
+    ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     e1max = _emax(t, L, ceil, 1) - 1  # E1/L < ceiling strictly
     # Elementary AM-GM lower bound: sum y_j >= t * (q_floor / L)^(1/t)
     # Note: for A1 (shared A1/B0 cache), use q_floor = 1 so cache stays valid for A1.
@@ -423,13 +426,13 @@ def _save_split(state):
                                     state['delta'], state['L']),
                   json.dumps(state))
 
-def process_one_subtask(case, t, delta, L, sub_timeout=120):
+def process_one_subtask(case, t, delta, L, sub_timeout=120, trace_k=2):
     """Run ONE subtask (<= sub_timeout enum seconds).  Returns
     (status, state) with status in {'subtask_done','split','complete',
     'pending_atomic','cache_complete'}.  Never raises on timeout."""
-    ceil = ceiling(case, t, delta, L)
+    ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     d = degree_d(case, t, delta)
-    state = load_or_init_split(case, t, delta, L)
+    state = load_or_init_split(case, t, delta, L, trace_k=trace_k)
     if state['complete']:
         return 'complete', state
     # A1/B0 dedupe: complete Q-cache from the twin task -> filter only.
@@ -439,7 +442,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120):
         state['cache_checked'] = True
         lines = [ln for ln in open(qp).read().splitlines() if ln.strip()]
         t0 = time.time()
-        surv, stats = filter_lines(case, t, delta, L, lines)
+        surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k)
         state['survivors'] += surv
         for k in stats: state['stats'][k] += stats[k]
         state['Q_count'] = len(lines)
@@ -466,7 +469,8 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120):
     mode = _enum_q_mode(case, delta)
     t0 = time.time()
     try:
-        lines, stderr, nodes = _run_enum_q(t, L, ceil, eff_timeout, spec, mode=mode)
+        lines, stderr, nodes = _run_enum_q(
+            t, L, ceil, eff_timeout, spec, mode=mode, trace_k=trace_k)
     except EnumTimeout:
         state['timeouts'] += 1
         state['elapsed'] += time.time() - t0
@@ -487,7 +491,7 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120):
     tag = hashlib.sha256(json.dumps(spec).encode()).hexdigest()[:16]
     _atomic_write(os.path.join(pdir, tag + '.txt'),
                   '\n'.join(lines) + ('\n' if lines else ''))
-    surv, stats = filter_lines(case, t, delta, L, lines)
+    surv, stats = filter_lines(case, t, delta, L, lines, trace_k=trace_k)
     state['survivors'] += surv
     for k in stats: state['stats'][k] += stats[k]
     state['Q_count'] += len(lines)
@@ -496,13 +500,13 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120):
     state['elapsed'] += time.time() - t0
     if not state['queue'] and not state['pending_atomic']:
         state['complete'] = True
-        _assemble_qcache(case, t, delta, L)
+        _assemble_qcache(case, t, delta, L, trace_k=trace_k)
     _save_split(state)
     return ('complete' if state['complete'] else 'subtask_done'), state
 
-def _assemble_qcache(case, t, delta, L):
+def _assemble_qcache(case, t, delta, L, trace_k=2):
     """Concatenate subtask Q parts into the shared A1/B0 qcache."""
-    ceil = ceiling(case, t, delta, L)
+    ceil = ceiling(case, t, delta, L, trace_k=trace_k)
     pdir = _parts_dir(case, t, delta, L)
     if not os.path.isdir(pdir):
         return
@@ -514,12 +518,12 @@ def _assemble_qcache(case, t, delta, L):
     _atomic_write(_qcache_path(t, L, ceil),
                   '\n'.join(lines) + ('\n' if lines else ''))
 
-def split_result(state):
+def split_result(state, trace_k=2):
     """Result row in the legacy run_case format + split diagnostics."""
     case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
     return {'case': case, 't': t, 'delta': delta, 'L': L,
             'd': degree_d(case, t, delta),
-            'ceiling': float(ceiling(case, t, delta, L)),
+            'ceiling': float(ceiling(case, t, delta, L, trace_k=trace_k)),
             'Q_count': state['Q_count'], 'survivors': state['survivors'],
             'stderr': (f"split subtasks_done={state['subtasks_done']} "
                        f"splits={state['splits']} "

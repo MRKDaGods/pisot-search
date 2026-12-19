@@ -179,6 +179,7 @@ def test_scripts_syntax_and_flags():
         os.path.join('pipeline', 'stage2.py'),
         os.path.join('pipeline', 'worker.py'),
         os.path.join('pipeline', 'factor_branch.py'),
+        os.path.join('pipeline', 'bench_trace1.py'),
         os.path.join('old_racer', 'ledger_driver.py'),
     ]:
         src = open(os.path.join(MUSE, rel)).read()
@@ -189,10 +190,15 @@ def test_scripts_syntax_and_flags():
     eq = open(os.path.join(MUSE, 'pipeline', 'enum_q.c')).read()
     assert "if state.get('pending_atomic'):" in s2
     assert "e1min = max(1, int(math.ceil(" in s2
+    assert "trace_k=2" in s2 and "ENUM_Q_TRACE" in s2
     assert "--workers" in wk and "ThreadPoolExecutor" in wk and "stop_after_batch" in wk
+    assert "--trace-k" in wk and "stage2_results_tr" in wk
     assert "--only-m19-a" in ld and "--m19-first" in ld and "EARLY_PROOF_COMPLETE" in ld
     assert "schur04_log" in eq and "u_tail_" in eq and "e1_amgm" in eq and "ENUM_Q_TRACE" in eq
-    print('  PASS all 4 Python drivers compile cleanly and all v0.2 hooks verified!')
+    import bench_trace1 as bt1
+    assert len(bt1.build_task_list(15)) == 222
+    assert len(bt1.build_task_list(16)) == 266
+    print('  PASS all 5 Python drivers compile cleanly and all v0.2 + trace -1 hooks verified!')
 
 # ---------------------------------------------------------------------------
 # TEST 4: Verify factor_branch.py strict-convexity certificates on a 50,000-pt

@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""End-to-end trace -1 (D(1) = 16) correctness & speedup benchmark.
+
+Runs completely isolated from trace -2 ledgers/checkpoints (no writes to
+stage2_results.jsonl, stage2_checkpoint/, or old_racer/ledger.jsonl).
+
+Benchmarks:
+  1. Stage-1 / L=1 control: verifies the unique d=16 trace -1 witness
+     A1 = [2][3][5][7] (case A, L=1, F0=3.0) survives AM-GM.
+  2. Full unconditional Stage-2 L>=2 sweep for trace -1 (d <= 15 by default;
+     pass --d-max 16 to include d=16): compares ENUM_Q_MODE=RAW vs full v0.2
+     in-tree pruning (ENUM_Q_MODE=A0/A1/B0/B1 + ENUM_Q_TRACE=1), verifying
+     identical survivors and measuring exact node & wall-time speedup.
+  3. factor_branch.py cross-check: verifies exact Q_count & survivor equality
+     between factored and unfactored enumeration on representative trace -1 tasks.
+  4. old_racer (enum_r2 & enum_u2) trace -1 benchmark on m=8:
+       (m=8, S=14, req=0) -> exact trace -1 d<=15 a-search (227 solutions)
+       (m=8, S=13, req=0) -> 10 solutions
+       (m=8, S=15, req=1) -> 2,792 solutions
+
+Usage (on Linux / EPYC after rebuilding enum_q, enum_r2, enum_u2):
+  cd muse-resume/pipeline
+  python3 bench_trace1.py                # full trace -1 benchmark (d <= 15)
+  python3 bench_trace1.py --d-max 16     # also include degree 16 L >= 2
+  python3 bench_trace1.py --plan-only    # print task table without running binaries
+"""
+import argparse, os, re, subprocess, sys, time
+from fractions import Fraction
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+OLD_RACER = os.path.normpath(os.path.join(BASE, '..', 'old_racer'))
+
+
+def ceiling_tr1(case, t, delta, L):
+    if case == 'A':
+        return Fraction(4 * t + 2 * delta - 4 - L, 2)
+    return Fraction(4 * t + 2 * delta - 2 - L, 2)
+
+
+def degree_d(case, t, delta):
+    return 2 * t + delta + (3 if case == 'A' else 2)
+
+
+def build_task_list(d_max):
+    tasks = []
+    t_max = (d_max - 2) // 2
+    for t in range(1, t_max + 1):
+        for case in ('A', 'B'):
+            for delta in (0, 1):
+                d = degree_d(case, t, delta)
+                if d > d_max:
+                    continue
+                for L in range(2, 61):
+                    c = ceiling_tr1(case, t, delta, L)
+                    if c > 0:
+                        tasks.append((case, t, delta, L, d, c))
+    return tasks
+
+
+def parse_enum_q_nodes(stderr):
+    m = re.search(r'nodes_total=(\d+)', stderr)
+    return int(m.group(1)) if m else 0
+
+
+def bench_stage2(tasks, d_max, timeout):
+    import stage2
+    from stage1 import A_poly
+
+    print('=== [1] Stage-1 / L=1 Trace -1 Controls ===')
+    A1 = A_poly([2, 3, 5, 7])
+    c16 = stage2.amgm_filter('A', A1, 16, 1, trace_k=1)
+    c15 = stage2.amgm_filter('B', A1, 15, 1, trace_k=1)
+    print(f'  d=16 Case A L=1 [2][3][5][7]: F0={c16[0]:.4f}, LB={c16[1]:.4f}, survivor={c16[2]}')
+    print(f'  d=15 Case B L=1 [2][3][5][7]: F0={c15[0]:.4f}, LB={c15[1]:.4f}, survivor={c15[2]}')
+    assert c16[2] is True and abs(c16[0] - 3.0) < 1e-12, f'Unexpected d16A control: {c16}'
+
+    print(f'\n=== [2] Stage-2 Trace -1 Benchmark (L>=2, d<={d_max}, {len(tasks)} unconditional tasks) ===')
+    raw_nodes = opt_nodes = 0
+    raw_q = opt_q = 0
+    raw_t = opt_t = 0.0
+    all_survivors = []
+
+    for case, t, delta, L, d, ceil in tasks:
+        t0 = time.time()
+        r_raw = stage2.run_case(
+            case, t, delta, L, timeout=timeout, checkpoint=False,
+            trace_k=1, d_max=d_max, mode_override='RAW'
+        )
+        dt_raw = time.time() - t0
+
+        t1 = time.time()
+        r_opt = stage2.run_case(
+            case, t, delta, L, timeout=timeout, checkpoint=False,
+            trace_k=1, d_max=d_max, mode_override=f'{case}{delta}'
+        )
+        dt_opt = time.time() - t1
+
+        n_raw = parse_enum_q_nodes(r_raw['stderr'])
+        n_opt = parse_enum_q_nodes(r_opt['stderr'])
+        raw_nodes += n_raw; opt_nodes += n_opt
+        raw_q += r_raw['Q_count']; opt_q += r_opt['Q_count']
+        raw_t += dt_raw; opt_t += dt_opt
+
+        s_raw = sorted(s['Q'] for s in r_raw['survivors'])
+        s_opt = sorted(s['Q'] for s in r_opt['survivors'])
+        assert s_raw == s_opt, (
+            f'SURVIVOR MISMATCH on ({case}, t={t}, delta={delta}, L={L}): '
+            f'RAW={s_raw} vs OPT={s_opt}'
+        )
+        for s in r_opt['survivors']:
+            all_survivors.append((case, t, delta, L, d, s))
+
+        if n_raw >= 5000 or s_opt:
+            nred = (n_raw / n_opt) if n_opt else float('inf')
+            print(f'  ({case},t={t},d={delta},L={L:2d},deg={d:2d}) '
+                  f'RAW: {n_raw:8d} nodes / {r_raw["Q_count"]:5d} Q ({dt_raw:.3f}s) | '
+                  f'OPT: {n_opt:7d} nodes / {r_opt["Q_count"]:4d} Q ({dt_opt:.3f}s) | '
+                  f'{nred:6.1f}x nodes | surv={len(s_opt)}')
+
+    node_speedup = (raw_nodes / opt_nodes) if opt_nodes else float('inf')
+    wall_speedup = (raw_t / opt_t) if opt_t > 0 else float('inf')
+    print(f'\n  TOTAL Stage-2 (trace -1, d<={d_max}, {len(tasks)} tasks):')
+    print(f'    RAW (no in-tree whole_lb): {raw_nodes:,} nodes, {raw_q:,} Q, {raw_t:.3f}s')
+    print(f'    OPT (v0.2 in-tree prunes): {opt_nodes:,} nodes, {opt_q:,} Q, {opt_t:.3f}s')
+    print(f'    Speedup: {node_speedup:.2f}x fewer nodes, {wall_speedup:.2f}x wall time')
+    print(f'    AM-GM survivors (L>=2, d<={d_max}): {len(all_survivors)}')
+    for item in all_survivors:
+        print('      SURVIVOR:', item)
+
+    print('\n=== [3] factor_branch.py Exact Partition Cross-Check (Trace -1) ===')
+    import factor_branch as fb
+    fb_cases = [
+        ('A', 4, 1, 2),
+        ('B', 4, 1, 4),
+        ('A', 5, 1, 2),
+        ('B', 5, 1, 4),
+        ('A', 6, 0, 2),
+    ]
+    for case, t, delta, L in fb_cases:
+        if degree_d(case, t, delta) > d_max or ceiling_tr1(case, t, delta, L) <= 0:
+            continue
+        r_raw = stage2.run_case(
+            case, t, delta, L, timeout=timeout, checkpoint=False,
+            trace_k=1, d_max=d_max, mode_override='RAW'
+        )
+        r_fb = fb.run_task_factored(case, t, delta, L, timeout=timeout, trace_k=1)
+        assert r_raw['Q_count'] == r_fb['Q_count'], (
+            f'Q_count mismatch on ({case},{t},{delta},{L}): RAW={r_raw["Q_count"]} vs FB={r_fb["Q_count"]}'
+        )
+        assert sorted(s['Q'] for s in r_raw['survivors']) == sorted(s['Q'] for s in r_fb['survivors'])
+        print(f'  PASS ({case},t={t},d={delta},L={L}): exact Q_count={r_fb["Q_count"]}, surv={len(r_fb["survivors"])}')
+
+
+def bench_old_racer():
+    print('\n=== [4] old_racer (enum_r2 & enum_u2) Trace -1 Benchmark (m=8) ===')
+    enum_r2 = os.path.join(OLD_RACER, 'enum_r2')
+    enum_u2 = os.path.join(OLD_RACER, 'enum_u2')
+    if not (os.path.exists(enum_r2) and os.path.exists(enum_u2)):
+        print('  SKIP: enum_r2 / enum_u2 binaries not found in', OLD_RACER)
+        return
+    m = 8
+    controls = [
+        ('trace -1 d<=15 a-search (m=8,S=14,req=0)', 14, 0, 227),
+        ('control (m=8,S=13,req=0)',                 13, 0, 10),
+        ('control (m=8,S=15,req=1)',                 15, 1, 2792),
+    ]
+    for label, S, req, expected in controls:
+        T = 2 * m - S
+        env_r = dict(os.environ, FUTURE_PRODUCT='1', LAGUERRE_POINTS='0', USE_TAYLOR='0')
+        t0 = time.time()
+        pr = subprocess.run([enum_r2, str(m), str(S), str(req)], env=env_r, capture_output=True, text=True)
+        dt_r = time.time() - t0
+        mr = re.search(r'solutions(?:_superset)?=(\d+).*nodes:((?: \d+)+)', pr.stdout)
+        assert pr.returncode == 0 and mr, f'enum_r2 failed: {pr.stdout} {pr.stderr}'
+        sol_r = int(mr.group(1))
+        nod_r = sum(int(x) for x in mr.group(2).split())
+
+        t1 = time.time()
+        pu = subprocess.run([enum_u2, str(m), str(T), str(req)], capture_output=True, text=True)
+        dt_u = time.time() - t1
+        mu = re.search(r'solutions(?:_superset)?=(\d+).*nodes:((?: \d+)+)', pu.stdout)
+        assert pu.returncode == 0 and mu, f'enum_u2 failed: {pu.stdout} {pu.stderr}'
+        sol_u = int(mu.group(1))
+        nod_u = sum(int(x) for x in mu.group(2).split())
+
+        assert sol_r == expected and sol_u == expected, (
+            f'COUNT MISMATCH on {label}: expected={expected}, r={sol_r}, u={sol_u}'
+        )
+        print(f'  PASS {label:42s}: sols={expected:4d} | '
+              f'enum_r2={nod_r:8d} nodes ({dt_r:.3f}s) | '
+              f'enum_u2={nod_u:8d} nodes ({dt_u:.3f}s)')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--d-max', type=int, default=15,
+                    help='max polynomial degree d for Stage-2 sweep (default 15; use 16 to include d=16)')
+    ap.add_argument('--timeout', type=int, default=120)
+    ap.add_argument('--plan-only', action='store_true',
+                    help='print unconditional trace -1 Stage-2 task table without running binaries')
+    ap.add_argument('--skip-old-racer', action='store_true')
+    args = ap.parse_args()
+
+    tasks = build_task_list(args.d_max)
+    if args.plan_only:
+        print(f'Unconditional trace -1 Stage-2 plan (L>=2, d<={args.d_max}): {len(tasks)} tasks')
+        by_t = {}
+        for case, t, delta, L, d, ceil in tasks:
+            by_t.setdefault(t, []).append((case, delta, L, d, float(ceil)))
+        for t in sorted(by_t):
+            ls = [x[2] for x in by_t[t]]
+            print(f'  t={t}: {len(by_t[t]):3d} tasks, L in [{min(ls)}, {max(ls)}], max_ceil={max(x[4] for x in by_t[t]):.1f}')
+        return
+
+    bench_stage2(tasks, args.d_max, args.timeout)
+    if not args.skip_old_racer:
+        bench_old_racer()
+    print('\nALL TRACE -1 BENCHMARK CHECKS PASSED!')
+
+
+if __name__ == '__main__':
+    main()
