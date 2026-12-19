@@ -406,10 +406,20 @@ def load_or_init_split(case, t, delta, L, trace_k=2):
     # Pre-split E2 into ~8 chunks as well: timeout waste is sub_timeout
     # per split, so starting finer keeps waste << task time on heavy
     # tasks; empty chunks exit in milliseconds.
+    # Order E1 with the empirical survivor sweet spot (F0 in [0.4, 2.0]) first,
+    # followed by remaining E1 values descending — identical full partition.
     e2max = _emax(t, L, ceil, 2)
     width = max(16, e2max // 8)
+    is_A = (case == 'A')
+    def _e1_F0(e1_val):
+        a1 = 2 * t * L - e1_val + (L if delta else 0)
+        return 2.0 * a1 / (L * L) - (2.0 * (trace_k + 1) if is_A else 2.0 * trace_k) / L - 1.0
+    all_e1 = list(range(e1max, e1min - 1, -1))
+    sweet = [e1 for e1 in all_e1 if 0.4 <= _e1_F0(e1) <= 2.0]
+    rest = [e1 for e1 in all_e1 if not (0.4 <= _e1_F0(e1) <= 2.0)]
+    ordered_e1 = sweet + rest
     queue = [[[e1, e1], [lo, min(lo + width - 1, e2max)], [1, None]]
-             for e1 in range(e1max, e1min - 1, -1)
+             for e1 in ordered_e1
              for lo in range(1, e2max + 1, width)]
     state = {'case': case, 't': t, 'delta': delta, 'L': L,
              'queue': queue, 'subtasks_done': 0, 'splits': 0,

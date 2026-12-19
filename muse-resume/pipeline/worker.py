@@ -69,6 +69,8 @@ def main():
                     help='min half-degree t to search (default 1)')
     ap.add_argument('--t-max', type=int, default=0,
                     help='max half-degree t to search (0=auto: 17 for trace -2, 7 for trace -1)')
+    ap.add_argument('--interleave-t', action='store_true',
+                    help='order tasks by (L, t, case, delta) instead of (t, L, case, delta) to probe multiple t values concurrently')
     ap.add_argument('--assume-large-L-caps', action='store_true')
     ap.add_argument('--caps-mode', choices=['none','claimed','certified','weaker','large'],
                     default='none')
@@ -150,24 +152,28 @@ def main():
           f'shard={args.shard or "all"}', flush=True)
     tasks_done = len(done)
     total_candidates = 0
-    # Task order (t, L, case, delta): A-delta1 immediately precedes its
-    # B-delta0 qcache twin; different cases/L interleave in the window.
+    # Task order (t, L, (case, delta)): B1 first (largest ceiling/F0, highest
+    # survivor density), then A1 immediately followed by its B0 qcache twin,
+    # then A0. Exact same complete task set, faster survivor discovery.
+    CASE_DELTA_ORDER = (('B', 1), ('A', 1), ('B', 0), ('A', 0))
     pending = []
-    for t in range(t_min, t_max + 1):
-        for L in range(2, 61):
-            for case in 'AB':
-                for delta in (0, 1):
-                    if L > l_cap(case, degree_d(case, t, delta)):
-                        continue
-                    if ceiling(case, t, delta, L, trace_k=trace_k) <= 0 or \
-                            degree_d(case, t, delta) > d_max:
-                        continue
-                    if shard_indices is not None and \
-                            shard_bucket(case, t, delta, L, shard_total) not in shard_indices:
-                        continue
-                    key = (case, t, delta, L)
-                    if key not in done:
-                        pending.append(key)
+    if args.interleave_t:
+        outer = ((t, L) for L in range(2, 61) for t in range(t_min, t_max + 1))
+    else:
+        outer = ((t, L) for t in range(t_min, t_max + 1) for L in range(2, 61))
+    for t, L in outer:
+        for case, delta in CASE_DELTA_ORDER:
+            if L > l_cap(case, degree_d(case, t, delta)):
+                continue
+            if ceiling(case, t, delta, L, trace_k=trace_k) <= 0 or \
+                    degree_d(case, t, delta) > d_max:
+                continue
+            if shard_indices is not None and \
+                    shard_bucket(case, t, delta, L, shard_total) not in shard_indices:
+                continue
+            key = (case, t, delta, L)
+            if key not in done:
+                pending.append(key)
     workers = max(1, args.workers)
     window = max(args.window, workers if workers == 1 else workers + 2)
     print(f'pending_tasks={len(pending)} done={tasks_done} '

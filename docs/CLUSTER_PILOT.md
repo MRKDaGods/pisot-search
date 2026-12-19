@@ -36,14 +36,16 @@ This builds `muse-resume/pipeline/enum_q`, verifies `sympy`/`mpmath`, and runs `
 On an interactive compute node (e.g. `srun --cpus-per-task=16 --mem=8G --pty bash`):
 
 ```bash
-python3 cluster/pilot_bench.py --cores 1,2,4,8,16
+python3 cluster/pilot_bench.py --cores 1,2,4,8,16 --cluster-cores 256
 ```
 
 This runs two measurements without touching any trace −2 results or checkpoints:
 1. **Pure C weak scaling (`enum_q` on `B8 d1 L4`, `mode=B1`)**: verifies linear throughput (`M nodes/sec/core`) and detects any turbo-boost drop-off or SMT/hyperthreading saturation.
 2. **End-to-end `worker.py` strong scaling (isolated trace −1, `D(1)=16`, 222 tasks)**: verifies Python `ThreadPoolExecutor` + subprocess dispatch overhead and confirms exact `420` survivor parity.
+3. **Per-$t$ trace −2 clearance & USD cost table (`t = 9..17`)**: combines the measured cluster throughput, $O(t^2)$ per-node scaling, empirical `t = 9` (4.45B nodes) & `t = 10` (~80B nodes) anchors, and geometric growth (`--growth 20.0`) to print estimated billable CPU core-hours, wall time on `--cluster-cores N`, and estimated USD cost (defaults to a Cloud Spot `$0.012/core-hr` .. On-Demand `$0.035/core-hr` range, or pass `--cost-per-core-hour <rate>` for your exact cluster rate).
+   - *Note:* Academic/Slurm HPC clusters typically bill in **Service Units / CPU core-hours** rather than dollars (`sacct` / `sbalance`). Cloud clusters (AWS `c7a`/`c7i`, GCP `c3`, Azure) bill per vCPU-hour; because `worker.py` checkpoints atomically every `<= 120s`, **Spot / Preemptible CPU instances** are safe and cut cloud cost by ~65%.
 
-A JSON report is saved to `cluster/pilot_results/pilot_<timestamp>.json` along with an extrapolated **CPU core-hours per 10B nodes** estimate for your cluster hardware.
+A JSON report is saved to `cluster/pilot_results/pilot_<timestamp>.json` containing all raw timings and the full per-$t$ clearance table.
 
 > **Tip on physical cores vs. SMT/hyperthreads:** `enum_q` is FP64 + branch bound. On most EPYC/Xeon nodes, setting `--workers` to **physical core count** (not 2× SMT threads) maximizes per-core efficiency; `pilot_bench.py` will show the exact knee.
 

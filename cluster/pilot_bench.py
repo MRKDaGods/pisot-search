@@ -144,10 +144,218 @@ def default_core_schedule():
     return sched
 
 
+def _fmt_duration(seconds):
+    if seconds < 60:
+        return f'{seconds:.1f}s'
+    if seconds < 3600:
+        return f'{seconds / 60:.1f}m'
+    if seconds < 86400:
+        return f'{seconds / 3600:.1f}h'
+    days = seconds / 86400.0
+    if days < 365.25:
+        return f'{days:.1f}d'
+    years = days / 365.25
+    if years < 1e4:
+        return f'{years:.1f}yr'
+    return f'{years:.2e}yr'
+
+
+def _fmt_sci(n):
+    if n >= 1e12:
+        return f'{n:.2e}'
+    if n >= 1e9:
+        return f'{n / 1e9:.1f}B'
+    if n >= 1e6:
+        return f'{n / 1e6:.1f}M'
+    return f'{n:,.0f}'
+
+
+def _fmt_usd(dollars):
+    if dollars < 0.01:
+        return '<$0.01'
+    if dollars < 100:
+        return f'${dollars:,.2f}'
+    if dollars < 1e6:
+        return f'${dollars:,.0f}'
+    return f'${dollars:.2e}'
+
+
+def build_trace2_clearance_table(nps_per_core_at_tref, t_ref, cluster_cores,
+                                 parallel_eff=0.90, growth_mid=20.0,
+                                 growth_lo=15.0, growth_hi=25.0,
+                                 cost_per_core_hr=None):
+    """Estimate wall time, CPU core-hours, and USD cost to clear each t=9..17 for trace -2 (v0.3, caps_mode=certified).
+
+    Anchors:
+      - t=9  (measured complete in stage2_results.jsonl): 4.45e9 nodes
+      - t=10 (empirical from 4 completed + 8 active checkpoints): ~8.0e10 nodes (range 5e10..1.2e11)
+      - t>=11: geometric extrapolation by growth_mid (band [growth_lo, growth_hi]) per t.
+    Per-node cost scales approximately as (t / t_ref)^2 (Horner + root-finding work per node).
+    """
+    rows = []
+    nodes_t9 = 4.45e9
+    nodes_t10_mid = 8.0e10
+    nodes_t10_lo = 5.0e10
+    nodes_t10_hi = 1.2e11
+    # Typical cloud CPU pricing (e.g., AWS c7a/c7i, GCP c3): ~$0.012/core-hr Spot, ~$0.035/core-hr On-Demand
+    rate_spot = 0.012
+    rate_ondemand = 0.035
+
+    for t in range(9, 18):
+        if t == 9:
+            n_lo = n_mid = n_hi = nodes_t9
+            basis = 'measured (26/26 done)'
+        elif t == 10:
+            n_lo, n_mid, n_hi = nodes_t10_lo, nodes_t10_mid, nodes_t10_hi
+            basis = 'empirical (8 ckpts + 4 done)'
+        else:
+            p = t - 10
+            n_lo = nodes_t10_lo * (growth_lo ** p)
+            n_mid = nodes_t10_mid * (growth_mid ** p)
+            n_hi = nodes_t10_hi * (growth_hi ** p)
+            basis = f'extrap ({growth_lo:.0f}-{growth_hi:.0f}x/t)'
+
+        # Adjust per-core nodes/sec for O(t^2) work per node relative to t_ref
+        scale = (float(t_ref) / float(t)) ** 2
+        nps_core_t = max(nps_per_core_at_tref * scale, 1.0)
+        eff_cluster_nps = nps_core_t * cluster_cores * parallel_eff
+
+        core_hrs_mid = (n_mid / nps_core_t) / 3600.0
+        # Billable core-hours account for parallel efficiency loss
+        billable_core_hrs_mid = core_hrs_mid / parallel_eff
+        wall_lo = n_lo / eff_cluster_nps
+        wall_mid = n_mid / eff_cluster_nps
+        wall_hi = n_hi / eff_cluster_nps
+
+        if cost_per_core_hr is not None:
+            usd_mid = billable_core_hrs_mid * cost_per_core_hr
+            cost_str = _fmt_usd(usd_mid)
+            cost_dict = {'rate_per_core_hr': cost_per_core_hr, 'est_usd_mid': round(usd_mid, 2)}
+        else:
+            usd_spot = billable_core_hrs_mid * rate_spot
+            usd_od = billable_core_hrs_mid * rate_ondemand
+            cost_str = f'{_fmt_usd(usd_spot)} .. {_fmt_usd(usd_od)}'
+            cost_dict = {
+                'spot_rate_per_core_hr': rate_spot,
+                'ondemand_rate_per_core_hr': rate_ondemand,
+                'est_usd_spot_mid': round(usd_spot, 2),
+                'est_usd_ondemand_mid': round(usd_od, 2),
+            }
+
+        rows.append({
+            't': t,
+            'degrees': f'{2*t+2}-{2*t+4}',
+            'basis': basis,
+            'est_nodes_lo': n_lo,
+            'est_nodes_mid': n_mid,
+            'est_nodes_hi': n_hi,
+            'est_nps_per_core': round(nps_core_t, 1),
+            'core_hours_mid': core_hrs_mid,
+            'billable_core_hours_mid': billable_core_hrs_mid,
+            'wall_sec_lo': wall_lo,
+            'wall_sec_mid': wall_mid,
+            'wall_sec_hi': wall_hi,
+            'wall_human_mid': _fmt_duration(wall_mid),
+            'wall_human_range': f'{_fmt_duration(wall_lo)} .. {_fmt_duration(wall_hi)}',
+            'cost_human': cost_str,
+            'cost': cost_dict,
+        })
+    return rows
+
+
+def _run_enum_timed(t, L, ceil_num, ceil_den, mode, sample_sec):
+    """Run enum_q for up to sample_sec seconds (using a high max_nodes cap or timeout)
+    to measure raw sustained nodes/sec at high t (e.g. t=15,16,17)."""
+    env = os.environ.copy()
+    env['ENUM_Q_MODE'] = mode
+    env['ENUM_Q_TRACE'] = '2'
+    # Start near the empirical sweet spot E1 (around F0 ~ 1.0) so enum_q immediately enters dense tree
+    # For B1: a1 = 2*t*L - E1 + L, F0 = 2*a1/L^2 - 4/L - 1 = 1.0 => E1 = (2*t + 1)*L - L^2 - 2*L
+    e1_target = max(1, (2 * t + 1) * L - L * L - 2 * L)
+    args = [ENUM_Q, str(t), str(L), str(ceil_num), str(ceil_den),
+            str(e1_target), str(e1_target), '1', '0', '1', '0']
+    t0 = time.perf_counter()
+    # Use `timeout -s INT`? enum_q only prints stderr on clean exit; so run with max_nodes calibrated
+    # via a quick 2-second probe first, or pass max_nodes directly.
+    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                            text=True, env=env)
+    try:
+        _, stderr = proc.communicate(timeout=sample_sec)
+        dt = time.perf_counter() - t0
+        nodes, sols = _parse_enum_stderr(stderr)
+        return {'elapsed': dt, 'nodes': nodes, 'solutions': sols, 'timed_out': False}
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        return {'elapsed': sample_sec, 'nodes': 0, 'solutions': 0, 'timed_out': True}
+
+
+def bench_high_t_sample(t_list, cores, sample_sec=45, L=2):
+    """Directly measure nodes/sec/core at high t (e.g. t=15,16,17) using calibrated max_nodes caps."""
+    results = []
+    for t in t_list:
+        # Case B, delta=1: d = 2t + 3, ceiling = (4t - 2 - L) / 2
+        ceil_num = 4 * t - 2 - L
+        ceil_den = 2
+        # Quick 1-core calibration with max_nodes=200_000 to measure per-node speed at this t
+        env = os.environ.copy()
+        env['ENUM_Q_MODE'] = 'B1'
+        env['ENUM_Q_TRACE'] = '2'
+        cal_nodes = 200_000
+        t0 = time.perf_counter()
+        p = subprocess.run([ENUM_Q, str(t), str(L), str(ceil_num), str(ceil_den), str(cal_nodes)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=env)
+        dt_cal = max(time.perf_counter() - t0, 1e-3)
+        n_cal, _ = _parse_enum_stderr(p.stderr)
+        if n_cal == 0:
+            n_cal = cal_nodes
+        est_nps_1c = n_cal / dt_cal
+        # Pick target max_nodes per worker so each worker runs ~sample_sec seconds cleanly and reports exact nodes_total
+        target_max_nodes = max(500_000, int(est_nps_1c * sample_sec * 0.75))
+
+        t1 = time.perf_counter()
+        def _one(_):
+            tt = time.perf_counter()
+            pp = subprocess.run([ENUM_Q, str(t), str(L), str(ceil_num), str(ceil_den), str(target_max_nodes)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=env)
+            nn, ss = _parse_enum_stderr(pp.stderr)
+            return {'elapsed': time.perf_counter() - tt, 'nodes': nn, 'solutions': ss}
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=cores) as ex:
+            runs = list(ex.map(_one, range(cores)))
+        wall = max(time.perf_counter() - t1, 1e-3)
+        tot_nodes = sum(r['nodes'] for r in runs)
+        nps_tot = tot_nodes / wall
+        nps_core = nps_tot / cores
+        results.append({
+            't': t,
+            'degrees': f'{2*t+2}-{2*t+4}',
+            'L': L,
+            'cores': cores,
+            'wall_sec': round(wall, 2),
+            'total_nodes': tot_nodes,
+            'nodes_per_sec_total': round(nps_tot, 1),
+            'nodes_per_sec_per_core': round(nps_core, 1),
+        })
+        print(f"  [High-t  t={t:2d} (d={2*t+2}-{2*t+4}) k={cores:3d}] wall={wall:6.1f}s | "
+              f"{nps_tot/1e6:7.2f}M nodes/s ({nps_core/1e6:5.2f}M/core) | nodes={tot_nodes:,}", flush=True)
+    return results
+
+
 def main():
     ap = argparse.ArgumentParser(description='CPU cluster scalability pilot benchmark')
     ap.add_argument('--cores', type=str, default='',
-                    help='comma-separated core counts (e.g. 1,2,4,8,16); default powers of 2 up to nproc')
+                    help='comma-separated core counts (e.g. 1,4,16,48,96); default powers of 2 up to nproc')
+    ap.add_argument('--cluster-cores', type=int, default=0,
+                    help='target total CPU cores in cluster for per-t clearance estimates (default: max tested cores)')
+    ap.add_argument('--growth', type=float, default=20.0,
+                    help='midpoint per-t node growth factor for t>=11 extrapolation (default 20.0)')
+    ap.add_argument('--cost-per-core-hour', type=float, default=None,
+                    help='exact USD per CPU core-hour on your cluster (default: shows Spot $0.012 .. On-Demand $0.035 range)')
+    ap.add_argument('--high-t-sample', type=str, default='',
+                    help='comma-separated high t values to sample directly (e.g. 15,16,17 for d=32..37)')
+    ap.add_argument('--sample-sec', type=int, default=45,
+                    help='target duration in seconds per high-t sample (default 45)')
     ap.add_argument('--skip-worker', action='store_true',
                     help='only run the pure C enum_q weak-scaling benchmark')
     ap.add_argument('--t', type=int, default=8, help='enum_q half-degree t for C weak scaling (default 8)')
@@ -182,25 +390,60 @@ def main():
         print('\n2) End-to-end worker.py strong scaling (isolated trace -1, D(1)=16, 222 tasks):')
         w_strong = bench_worker_strong_scaling(core_counts)
 
+    high_t_results = []
+    if args.high_t_sample:
+        ht_list = [int(x.strip()) for x in args.high_t_sample.split(',') if x.strip()]
+        ht_cores = core_counts[-1] if core_counts else (os.cpu_count() or 4)
+        print(f'\n3) Direct high-t throughput sample (t={ht_list}, k={ht_cores} cores, ~{args.sample_sec}s each):')
+        high_t_results = bench_high_t_sample(ht_list, cores=ht_cores, sample_sec=args.sample_sec)
+
     os.makedirs(OUT_DIR, exist_ok=True)
     stamp = time.strftime('%Y%m%d_%H%M%S')
     out_json = os.path.join(OUT_DIR, f'pilot_{stamp}.json')
-    payload = {'host': host_info, 'c_weak_scaling': c_weak, 'worker_strong_scaling': w_strong}
-    with open(out_json, 'w') as f:
-        json.dump(payload, f, indent=2)
 
-    # Throughput extrapolation for t=10 (~50B nodes estimated across all 33 tasks)
+    clearance_table = []
+    target_cores = args.cluster_cores or (c_weak[-1]['cores'] if c_weak else (os.cpu_count() or 1))
     if c_weak:
         best = c_weak[-1]
         nps_core = best['nodes_per_sec_per_core']
-        core_hrs_per_10B = (1e10 / nps_core) / 3600.0 if nps_core > 0 else 0.0
-        print(f'\n=== Extrapolation ===')
-        print(f"Sustained throughput @ {best['cores']} cores: "
-              f"{best['nodes_per_sec_total']/1e6:.2f}M nodes/s "
-              f"({nps_core/1e6:.2f}M nodes/s/core)")
-        print(f"Estimated cost per 10B nodes: ~{core_hrs_per_10B:.1f} CPU core-hours "
-              f"(e.g., ~{core_hrs_per_10B/64:.2f} wall-hours on 64 cores)")
-    print(f'Saved full JSON report to: {out_json}')
+        eff_frac = max(0.5, min(1.0, best['weak_efficiency_pct'] / 100.0))
+        clearance_table = build_trace2_clearance_table(
+            nps_core, t_ref=args.t, cluster_cores=target_cores,
+            parallel_eff=eff_frac, growth_mid=args.growth,
+            growth_lo=max(10.0, args.growth * 0.75),
+            growth_hi=args.growth * 1.25,
+            cost_per_core_hr=args.cost_per_core_hour,
+        )
+
+        cost_hdr = (f'USD @ ${args.cost_per_core_hour:.3f}/c-h'
+                    if args.cost_per_core_hour is not None else 'Est. USD (Spot..OD)')
+        print(f'\n=== Trace -2 Per-t Clearance & Cost Estimate ({target_cores} CPU cores, v0.3, caps_mode=certified) ===')
+        print(f"Measured @ t={args.t}: {best['nodes_per_sec_total']/1e6:.2f}M nodes/s "
+              f"({nps_core/1e6:.2f}M/core, weak eff={best['weak_efficiency_pct']:.1f}%)")
+        print(f"{'t':>3s} | {'deg d':>6s} | {'Est. Nodes':>10s} | {'Core-Hrs':>10s} | "
+              f"{'Wall @ ' + str(target_cores) + 'c':>12s} | {cost_hdr:>22s} | Basis")
+        print('-' * 108)
+        for row in clearance_table:
+            ch = row['billable_core_hours_mid']
+            ch_s = f'{ch:,.1f}' if ch < 1e6 else f'{ch:.2e}'
+            print(f"{row['t']:3d} | {row['degrees']:>6s} | {_fmt_sci(row['est_nodes_mid']):>10s} | "
+                  f"{ch_s:>10s} | {row['wall_human_mid']:>12s} | {row['cost_human']:>22s} | {row['basis']}")
+
+    payload = {
+        'host': host_info,
+        'c_weak_scaling': c_weak,
+        'worker_strong_scaling': w_strong,
+        'high_t_sample': high_t_results,
+        'trace2_clearance_estimate': {
+            'target_cluster_cores': target_cores,
+            'growth_factor_mid': args.growth,
+            't_ref': args.t,
+            'rows': clearance_table,
+        },
+    }
+    with open(out_json, 'w') as f:
+        json.dump(payload, f, indent=2)
+    print(f'\nSaved full JSON report to: {out_json}')
 
 
 if __name__ == '__main__':
