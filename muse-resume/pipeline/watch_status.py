@@ -16,8 +16,17 @@ RESULTS = os.path.join(BASE, 'stage2_results.jsonl')
 CKPT_DIR = os.path.join(BASE, 'stage2_checkpoint')
 
 
+def _fmt_nodes(n):
+    if n >= 1e9:
+        return f'{n / 1e9:.2f}B'
+    if n >= 1e6:
+        return f'{n / 1e6:.0f}M'
+    if n >= 1e3:
+        return f'{n / 1e3:.0f}K'
+    return str(n)
+
+
 def format_snapshot():
-    now = time.strftime('%H:%M:%S')
     rows = []
     if os.path.exists(RESULTS):
         with open(RESULTS) as f:
@@ -37,24 +46,23 @@ def format_snapshot():
     tot_surv_active = sum(len(d.get('survivors', [])) for _, d in cks)
 
     lines = [
-        f'Pisot Pipeline [{now}]',
-        f'Done: {len(rows)} (+{len(new_rows)} new) | Active: {len(cks)} | '
-        f'Nodes: {tot_nodes:,} | AM-GM surv: {tot_surv_done}/{tot_surv_active}',
+        f'Done: {len(rows)} (+{len(new_rows)}) | {_fmt_nodes(tot_nodes)} nodes',
+        f'Surv: {tot_surv_done} done, {tot_surv_active} active',
+        '',
     ]
     for r in new_rows[-5:]:
         lines.append(
-            f"NEW DONE: {r['case']}{r['t']} d{r['delta']} L{r['L']} "
-            f"Q={r['Q_count']} surv={len(r['survivors'])}"
+            f"NEW {r['case']}{r['t']} d{r['delta']} L{r['L']} s={len(r['survivors'])}"
         )
     for _, d in cks:
         done = d.get('subtasks_done', 0)
         rem = len(d.get('queue', []))
         tot = done + rem
         pct = (100.0 * done / tot) if tot else 100.0
+        nd = _fmt_nodes(d.get('nodes_total', 0))
+        sv = len(d.get('survivors', []))
         lines.append(
-            f"{d['case']}{d['t']:2d} d{d['delta']} L{d['L']:2d}: "
-            f"{done}/{tot} ({pct:.1f}%) | {d.get('nodes_total', 0)/1e6:.1f}M nodes | "
-            f"Q={d.get('Q_count', 0)} | surv={len(d.get('survivors', []))}"
+            f"{d['case']}{d['t']} d{d['delta']} L{d['L']:<2d} {pct:4.0f}% {nd:>5s} s={sv}"
         )
     return '\n'.join(lines)
 
@@ -69,10 +77,11 @@ def send_telegram(token, chat_id, text):
 
 def send_ntfy(topic, text):
     url = f'https://ntfy.sh/{urllib.parse.quote(topic)}'
+    title = f"Pisot [{time.strftime('%H:%M')}]"
     req = urllib.request.Request(
         url,
         data=text.encode('utf-8'),
-        headers={'Title': 'Pisot Pipeline Update'},
+        headers={'Title': title},
         method='POST',
     )
     with urllib.request.urlopen(req, timeout=15) as resp:
