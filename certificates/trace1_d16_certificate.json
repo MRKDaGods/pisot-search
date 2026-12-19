@@ -1,0 +1,148 @@
+{
+  "certificate_type": "trace_minus_1_unit_completion",
+  "generated_utc": "2026-12-19T22:39:44Z",
+  "git_commit": "38593a4",
+  "enum_q_c_sha256": "53c463fa46bd6e5d448c7251a57f8f52fe85840d087bad3172807101ccfffe22",
+  "stage1_lll_py_sha256": "a6738d9fc0a1745cd900e1b002f41d2787368d169c1f078a47b6f8c02e56330f",
+  "scope": {
+    "trace": -1,
+    "degrees": "d <= 16",
+    "constant_term": "units only (|c0| = 1)",
+    "L_range": "unconditional (L >= 1, all L with trace ceiling > 0)",
+    "arithmetic": "enum_q.c double precision with conservative safety margins (RAW-vs-OPT parity verified 0 false prunes on all d <= 15 tasks); Stage-1 LLL verified at 50-60 digit mpmath precision",
+    "caveats": [
+      "Covers units (|c0| = 1) for d <= 16. Non-units (|c0| >= 2) for d <= 15 are excluded by docs/trace-minus-1-proof/pisot-minimum.pdf; non-units at d = 16 are outside this unit-pipeline certificate.",
+      "Exploration-grade floating-point Stage-2 enumeration (not ball-arithmetic certified)."
+    ]
+  },
+  "summary": {
+    "total_tasks": 290,
+    "raw_vs_opt_parity_tasks_checked": 244,
+    "raw_vs_opt_mismatches": 0,
+    "total_opt_nodes": 4746608,
+    "total_opt_Q": 11152,
+    "total_amgm_survivors": 805,
+    "stage1_empty_simplices": 804,
+    "valid_pisot_units_found": 1,
+    "elapsed_sec": 130.14
+  },
+  "pisot_units_found": [
+    {
+      "case": "A",
+      "t": 6,
+      "delta": 1,
+      "L": 1,
+      "d": 16,
+      "Q": [
+        1,
+        -9,
+        30,
+        -46,
+        33,
+        -10,
+        1
+      ],
+      "P_desc": [
+        1,
+        1,
+        -1,
+        -4,
+        -6,
+        -7,
+        -7,
+        -7,
+        -6,
+        -4,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        2,
+        1
+      ],
+      "beta": 2.015560585585984,
+      "next_mod": 0.9908892110486639
+    }
+  ],
+  "coverage_by_degree": {
+    "4": {
+      "tasks": 1,
+      "opt_nodes": 0,
+      "opt_Q": 0,
+      "amgm_survivors": 0
+    },
+    "5": {
+      "tasks": 3,
+      "opt_nodes": 1,
+      "opt_Q": 1,
+      "amgm_survivors": 0
+    },
+    "6": {
+      "tasks": 6,
+      "opt_nodes": 0,
+      "opt_Q": 0,
+      "amgm_survivors": 0
+    },
+    "7": {
+      "tasks": 10,
+      "opt_nodes": 7,
+      "opt_Q": 0,
+      "amgm_survivors": 0
+    },
+    "8": {
+      "tasks": 14,
+      "opt_nodes": 11,
+      "opt_Q": 0,
+      "amgm_survivors": 0
+    },
+    "9": {
+      "tasks": 18,
+      "opt_nodes": 57,
+      "opt_Q": 8,
+      "amgm_survivors": 0
+    },
+    "10": {
+      "tasks": 22,
+      "opt_nodes": 157,
+      "opt_Q": 0,
+      "amgm_survivors": 0
+    },
+    "11": {
+      "tasks": 26,
+      "opt_nodes": 808,
+      "opt_Q": 46,
+      "amgm_survivors": 7
+    },
+    "12": {
+      "tasks": 30,
+      "opt_nodes": 4517,
+      "opt_Q": 50,
+      "amgm_survivors": 0
+    },
+    "13": {
+      "tasks": 34,
+      "opt_nodes": 15913,
+      "opt_Q": 451,
+      "amgm_survivors": 54
+    },
+    "14": {
+      "tasks": 38,
+      "opt_nodes": 130829,
+      "opt_Q": 536,
+      "amgm_survivors": 32
+    },
+    "15": {
+      "tasks": 42,
+      "opt_nodes": 367478,
+      "opt_Q": 4082,
+      "amgm_survivors": 327
+    },
+    "16": {
+      "tasks": 46,
+      "opt_nodes": 4226830,
+      "opt_Q": 5978,
+      "amgm_survivors": 385
+    }
+  }
+}
