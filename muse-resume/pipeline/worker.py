@@ -9,9 +9,10 @@ Progress: progress_pipeline.txt rewritten after each (case,t,delta,L) task.
 
 L caps modes (--caps-mode):
   none    unconditional: L bounded only by trace ceiling >0 (default)
-  claimed CONDITIONAL: handoff 126db6cb degree-dependent caps table
-          (UNVERIFIED: Smyth LP/AM-GM coupling not specified; see
-          ../handoff_verify2/caps/REPORT.md)
+  claimed CONDITIONAL: degree-dependent caps table from
+          ../../analysis/subagent1_cap_lp.py (39-poly strict-convexity
+          Smyth LP + mod-2 resultant theorem; run that script to verify)
+  certified alias for claimed (backed by ../../analysis/subagent1_cap_lp.py)
   weaker  CONDITIONAL: caps from our own Smyth LP + S-splitting
           (LP-numeric modulo interval certificate; same report)
   large   CONDITIONAL legacy: L<=16 A / L<=19 B (unverified)
@@ -30,7 +31,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--t-max', type=int, default=17)
     ap.add_argument('--assume-large-L-caps', action='store_true')
-    ap.add_argument('--caps-mode', choices=['none','claimed','weaker','large'],
+    ap.add_argument('--caps-mode', choices=['none','claimed','certified','weaker','large'],
                     default='none')
     ap.add_argument('--task-timeout', type=int, default=3600,
                     help='legacy whole-task timeout (unused in split mode)')
@@ -68,7 +69,7 @@ def main():
     def l_cap(case, d):
         if caps_mode == 'none': return 60
         if caps_mode == 'large': return 16 if case=='A' else 19
-        table = CLAIMED if caps_mode=='claimed' else WEAKER
+        table = CLAIMED if caps_mode in ('claimed', 'certified') else WEAKER
         for dmax,ca,cb in table:
             if d <= dmax: return ca if case=='A' else cb
         return 60

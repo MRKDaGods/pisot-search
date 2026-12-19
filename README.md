@@ -17,3 +17,14 @@ Research repository for the negative-trace Pisot polynomial minimality project (
 - `muse-resume/` — full extracted MUSE resume bundle (`old_racer/`, `race_new/`, `pipeline/`, `derivative_sieve/`, `optimization/`, `optimization2/`, `handoff_verify/`, `handoff_verify2/`, `inputs/`, `AI_HANDOFF.md`, `README_RESUME.md`).
 
 > **Note on large ledgers:** `muse-resume/old_racer/ledger.jsonl` (~35 MB) and `muse-resume/race_new/ledger.jsonl` (~75 MB) are stored in this folder on disk and excluded from Git history via `.gitignore` (so the repo stays lightweight and pushable). The smaller `muse-resume/pipeline/stage2_results.jsonl` (~95 KB) and split checkpoints are tracked directly in Git.
+
+## Rebuilding C Enumerators on Linux (after v0.1 optimizations)
+
+Before resuming on Linux / EPYC, recompile the three updated C enumerators:
+
+```bash
+cd muse-resume/pipeline && gcc -O3 -march=native -o enum_q enum_q.c -lm
+cd ../old_racer && gcc -O3 -march=native -o enum_r2 enum_r2.c -lm && gcc -O3 -march=native -o enum_u2 enum_u2.c -lm
+```
+
+All existing ledger completions (`stage2_results.jsonl`, `stage2_checkpoint/split_*.json`, and the merged `old_racer/ledger.jsonl` containing 14,706 `(18,33,0)` + 60,218 `(19,35,0)` completed tasks) remain 100% valid and resume automatically.

@@ -213,10 +213,8 @@ def filter_lines(case, t, delta, L, lines):
     stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
     for ln in lines:
         Qc = [int(x) for x in ln.split()]
+        # Exact mod-2 theorem: case B, even d (delta==0) => 2|Q(0) (and Q(4)==Q(0) mod 4).
         if case == 'B' and d % 2 == 0 and Qc[-1] % 2 != 0:
-            stats['mod2_rejected'] += 1
-        elif case == 'B' and delta == 0 and \
-                sum(c * 4 ** (t - i) for i, c in enumerate(Qc)) % 2 != 0:
             stats['mod2_rejected'] += 1
         elif prefilter_rejects(Qc, case, delta, L, d):
             stats['prefilter_rejected'] += 1
@@ -246,7 +244,14 @@ def _atomic_write(path, text):
         f.write(text); f.flush(); os.fsync(f.fileno())
     os.replace(tmp, path)
 
-def _get_Q_lines(t, L, ceil, timeout, use_cache):
+def _enum_q_mode(case, delta):
+    """Mode passed via ENUM_Q_MODE to enum_q for sound in-tree whole_lb pruning.
+    A1 shares qcache with B0, so use 'A1B0' (prunes only when min(lb_A1, lb_B0) > F0)."""
+    if case == 'A' and delta == 1:
+        return 'A1B0'
+    return f'{case}{delta}'
+
+def _get_Q_lines(t, L, ceil, timeout, use_cache, mode=None):
     """Q lines for (t,L,ceiling); A1 and B0 share identical enumeration.
     Returns (lines, stderr, from_cache)."""
     if use_cache:
@@ -256,10 +261,13 @@ def _get_Q_lines(t, L, ceil, timeout, use_cache):
             with open(qp) as f:
                 lines = [ln for ln in f.read().splitlines() if ln.strip()]
             return lines, 'qcache_hit', True
+    env = dict(os.environ)
+    if mode:
+        env['ENUM_Q_MODE'] = mode
     try:
         proc = subprocess.run([ENUM_Q, str(t), str(L), str(ceil.numerator),
                                str(ceil.denominator)],
-                              capture_output=True, text=True, timeout=timeout)
+                              env=env, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         raise EnumTimeout(t, L, ceil, timeout) from e
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
@@ -279,7 +287,8 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000):
     if ceil <= 0 or d > 37:
         return None
     t0 = time.time()
-    lines, stderr, from_cache = _get_Q_lines(t, L, ceil, timeout, checkpoint)
+    lines, stderr, from_cache = _get_Q_lines(
+        t, L, ceil, timeout, checkpoint, mode=_enum_q_mode(case, delta))
     survivors = []
     stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
     start = 0
@@ -295,12 +304,8 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000):
             start = 0
     for idx in range(start, len(lines)):
         Qc = [int(x) for x in lines[idx].split()]
-        # Exact mod-2 theorem: case B, d even => 2|Q(0);
-        # bonus delta=0 => 2|Q(4).
+        # Exact mod-2 theorem: case B, d even (delta==0) => 2|Q(0) (and Q(4)==Q(0) mod 4).
         if case == 'B' and d % 2 == 0 and Qc[-1] % 2 != 0:
-            stats['mod2_rejected'] += 1
-        elif case == 'B' and delta == 0 and \
-                sum(c * 4 ** (t - i) for i, c in enumerate(Qc)) % 2 != 0:
             stats['mod2_rejected'] += 1
         elif prefilter_rejects(Qc, case, delta, L, d):
             stats['prefilter_rejected'] += 1
@@ -355,14 +360,17 @@ def _split_spec(spec, t, L, ceil):
             return [a, b]
     return None
 
-def _run_enum_q(t, L, ceil, timeout, spec=None):
+def _run_enum_q(t, L, ceil, timeout, spec=None, mode=None):
     args = [ENUM_Q, str(t), str(L), str(ceil.numerator),
             str(ceil.denominator)]
     if spec is not None:
         for lo, hi in spec:
             args += [str(lo), str(hi or 0)]
+    env = dict(os.environ)
+    if mode:
+        env['ENUM_Q_MODE'] = mode
     try:
-        proc = subprocess.run(args, capture_output=True, text=True,
+        proc = subprocess.run(args, env=env, capture_output=True, text=True,
                               timeout=timeout)
     except subprocess.TimeoutExpired as e:
         raise EnumTimeout(t, L, ceil, timeout, spec) from e
@@ -438,21 +446,30 @@ def process_one_subtask(case, t, delta, L, sub_timeout=120):
         _save_split(state)
         return 'cache_complete', state
     if not state['queue']:
-        state['complete'] = True
-        _save_split(state)
-        return 'complete', state
+        if state.get('pending_atomic'):
+            # Re-queue timed-out atomic subtasks with escalated timeout;
+            # NEVER mark a task complete while pending_atomic is non-empty!
+            state['atomic_round'] = state.get('atomic_round', 0) + 1
+            state['queue'] = state['pending_atomic']
+            state['pending_atomic'] = []
+            _save_split(state)
+        else:
+            state['complete'] = True
+            _save_split(state)
+            return 'complete', state
     spec = state['queue'].pop(0)
+    eff_timeout = sub_timeout * (2 ** min(state.get('atomic_round', 0), 4))
+    mode = _enum_q_mode(case, delta)
     t0 = time.time()
     try:
-        lines, stderr, nodes = _run_enum_q(t, L, ceil, sub_timeout, spec)
+        lines, stderr, nodes = _run_enum_q(t, L, ceil, eff_timeout, spec, mode=mode)
     except EnumTimeout:
         state['timeouts'] += 1
         state['elapsed'] += time.time() - t0
         children = _split_spec(spec, t, L, ceil)
         if children is None:
-            # Atomic (E1,E2,E3 all exact) yet timed out: record pending,
-            # continue with other subtasks/tasks; retry later with a
-            # larger sub_timeout (worker re-queues pending_atomic).
+            # Atomic (E1,E2,E3 all exact) yet timed out: record pending and
+            # retry on next atomic_round with doubled timeout (never drop).
             state['pending_atomic'].append(spec)
             _save_split(state)
             return 'pending_atomic', state

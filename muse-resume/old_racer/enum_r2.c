@@ -14,6 +14,9 @@ int laguerre_points=9; int use_taylor=1; int use_future_product=0; int branch_lo
 static inline double eval_poly(double *g,int deg,double x){
   double v=0; for(int i=0;i<=deg;i++) v=v*x+g[i]; return v;
 }
+static inline double pow_int(double x,int p){
+  double r=1.0; while(p>0){ if(p&1) r*=x; x*=x; p>>=1; } return r;
+}
 void write_progress(const char *stage){
   if(!progress_path) return;
   FILE *f=fopen(progress_path,"w"); if(!f) return;
@@ -24,14 +27,6 @@ void write_progress(const char *stage){
 }
 void rec(int k,double *g,double *roots){
   nodes[k]++;
-  if(use_future_product && k>=2 && k<m){
-    double Ek=(double)e_[k]/binom_[m][k];
-    double Ek1=(double)e_[k-1]/binom_[m][k-1];
-    double rho=Ek/Ek1;
-    // ratios E_i/E_{i-1} decreasing (Newton), E_m=e_m>=1
-    double maxprod=Ek*pow(rho,m-k);
-    if(maxprod<1.0-1e-9) return;
-  }
   if(list_depth && k==list_depth){
     for(int i=2;i<=k;i++) printf("%s%lld",i>2?" ":"",e_[i]);
     printf("\n"); return;
@@ -125,6 +120,16 @@ void rec(int k,double *g,double *roots){
     long long c=descending?(cmax-ci):(cmin+ci);
     if(c==0) continue;
     e_[n]= llabs(c);
+    // Future-product prune BEFORE root-finding (saves Newton iterations on pruned children)
+    if(use_future_product && n>=2 && n<m){
+      double En=(double)e_[n]/binom_[m][n];
+      double En1=(double)e_[n-1]/binom_[m][n-1];
+      double rho=En/En1;
+      if(En*pow_int(rho,m-n)<1.0-1e-9){
+        if(n==top_k){ top_done++; write_progress("running"); }
+        continue;
+      }
+    }
     double gnew[64]; memcpy(gnew,h,sizeof(double)*(n+1)); gnew[n]=(double)c;
     double rr[64];
     double upper=n*S/m;

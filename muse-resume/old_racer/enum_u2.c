@@ -18,7 +18,10 @@ const char *candidates_path=NULL;
 static inline double eval_poly(double *g,int deg,double x){
   double v=0; for(int i=0;i<=deg;i++) v=v*x+g[i]; return v;
 }
-double Qsum; double pow2_[64]; double mag_n[64];
+static inline double pow_int(double x,int p){
+  double r=1.0; while(p>0){ if(p&1) r*=x; x*=x; p>>=1; } return r;
+}
+double Qsum; double pow2_[64]; double mag_n[64]; double tail_bound_[64];
 long long total_nodes=0;
 void rec(int k,double *g,double *roots){
   nodes[k]++; total_nodes++;
@@ -92,9 +95,9 @@ void rec(int k,double *g,double *roots){
       else { if(n%2==0) low=fmax(low,ebound-1e-6); else high=fmin(high,-ebound+1e-6); }
     }
   }
-  double mag=binom_[m][n]*pow(2.0,n);
+  double mag=binom_[m][n]*pow2_[n];
   if(n>=3){
-    double mag2=binom_[m][n]*pow(Qsum/m,n/2.0);
+    double mag2=mag_n[n];
     if(mag2<mag) mag=mag2;
   }
   if(use_mag){ low=fmax(low,-mag-1e-6); high=fmin(high,mag+1e-6); }
@@ -110,7 +113,14 @@ void rec(int k,double *g,double *roots){
   double lower_bound=(double)(T-2*m+2)-1.0;
   for(long long c=cmin;c<=cmax;c++){
     a_[n]=c;
-    if(n==2) Qsum=(double)T*T-2.0*(double)c;
+    if(n==2){
+      Qsum=(double)T*T-2.0*(double)c;
+      // Precompute mag_n[j] and tail_bound_[j] ONCE per a2 subtree (eliminates O(m) pow() per node)
+      double qm=(Qsum>0.0)?sqrt(Qsum/m):0.0, qp=1.0;
+      for(int j=0;j<=m;j++){ mag_n[j]=binom_[m][j]*qp; qp*=qm; }
+      double acc=0.0;
+      for(int j=m;j>=0;j--){ tail_bound_[j]=acc; acc+=mag_n[j]*pow2_[m-j]; }
+    }
     // future-product prune in r coordinates
     if(use_future && n>=2){
       double er_n=0,er_n1=0;
@@ -118,12 +128,17 @@ void rec(int k,double *g,double *roots){
       for(int j=0;j<=n-1;j++) er_n1+=binom_[m-j][n-1-j]*pow2_[n-1-j]*(double)a_[j];
       if(er_n<0.5 || er_n1<0.5) continue;
       double Ek=er_n/binom_[m][n], Ek1=er_n1/binom_[m][n-1];
-      if(Ek*pow(Ek/Ek1,m-n)<1.0-1e-9) continue;
+      if(Ek*pow_int(Ek/Ek1,m-n)<1.0-1e-9) continue;
     }
     if(use_h2_prune && n>=2){
       double partial=0; for(int j=0;j<=n;j++) partial+=(double)a_[j]*pow2_[m-j];
-      double tail=0; for(int j=n+1;j<=m;j++) tail+=binom_[m][j]*pow(Qsum/m,j/2.0)*pow2_[m-j];
-      if(partial+tail<1.0-1e-9) continue;
+      if(partial+tail_bound_[n]<1.0-1e-9) continue;
+      if(require_neg){
+        // Exact symmetric f(4) = (-1)^m h(-2) = sum_{j=0}^m (-1)^j a_j 2^{m-j} <= -1
+        double partial_f4=0;
+        for(int j=0;j<=n;j++) partial_f4+=((j&1)?-1.0:1.0)*(double)a_[j]*pow2_[m-j];
+        if(partial_f4-tail_bound_[n]>-1.0+1e-9) continue;
+      }
     }
     double gnew[64]; memcpy(gnew,h,sizeof(double)*(n+1)); gnew[n]=(double)c;
     double rr[64]; int ok=1;
