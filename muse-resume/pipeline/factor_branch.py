@@ -217,7 +217,9 @@ def branch_plan(case, t, delta, L, trace_k=2):
         L_rem = L // lc_S
         ceil_rem = ceil - sum_S
         if t_rem == 0:
-            feasible = (ceil_rem > 0 and L_rem == 1)
+            # Q_rem is the constant polynomial L_rem >= 1 (content L_rem),
+            # so Q = L_rem * Q_S is valid whenever ceil_rem > 0!
+            feasible = (ceil_rem > 0 and L_rem >= 1)
             branches.append({
                 'S': S_names, 'Q_S': Q_S, 't_rem': 0, 'L_rem': L_rem,
                 'ceil_rem': ceil_rem, 'e1_rem_min': 0, 'e1_rem_max': 0,
@@ -265,7 +267,8 @@ def run_task_factored(case, t, delta, L, timeout=300, trace_k=2):
         if st in ('PRUNED_CEIL', 'PRUNED_SMYTH'):
             continue
         if st == 'LEAF_EXACT':
-            all_Q_lines.append(' '.join(map(str, br['Q_S'])))
+            Q_full = [br['L_rem'] * c for c in br['Q_S']]
+            all_Q_lines.append(' '.join(map(str, Q_full)))
             continue
         t_r, L_r, c_r = br['t_rem'], br['L_rem'], br['ceil_rem']
         args = [enum_q_bin, str(t_r), str(L_r), str(c_r.numerator), str(c_r.denominator),

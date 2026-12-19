@@ -77,55 +77,62 @@ def bench_stage2(tasks, d_max, timeout):
     print(f'\n=== [2] Stage-2 Trace -1 Benchmark (L>=2, d<={d_max}, {len(tasks)} unconditional tasks) ===')
     raw_nodes = opt_nodes = 0
     raw_q = opt_q = 0
-    raw_t = opt_t = 0.0
+    raw_c_t = opt_c_t = 0.0
+    raw_f_t = opt_f_t = 0.0
     all_survivors = []
 
     for case, t, delta, L, d, ceil in tasks:
         t0 = time.time()
-        r_raw = stage2.run_case(
-            case, t, delta, L, timeout=timeout, checkpoint=False,
-            trace_k=1, d_max=d_max, mode_override='RAW'
+        lines_raw, err_raw, _ = stage2._get_Q_lines(
+            t, L, ceil, timeout, use_cache=False, mode='RAW', trace_k=1
         )
-        dt_raw = time.time() - t0
+        dc_raw = time.time() - t0
+        t0f = time.time()
+        surv_raw, _ = stage2.filter_lines(case, t, delta, L, lines_raw, trace_k=1)
+        df_raw = time.time() - t0f
 
         t1 = time.time()
-        r_opt = stage2.run_case(
-            case, t, delta, L, timeout=timeout, checkpoint=False,
-            trace_k=1, d_max=d_max, mode_override=f'{case}{delta}'
+        lines_opt, err_opt, _ = stage2._get_Q_lines(
+            t, L, ceil, timeout, use_cache=False, mode=f'{case}{delta}', trace_k=1
         )
-        dt_opt = time.time() - t1
+        dc_opt = time.time() - t1
+        t1f = time.time()
+        surv_opt, _ = stage2.filter_lines(case, t, delta, L, lines_opt, trace_k=1)
+        df_opt = time.time() - t1f
 
-        n_raw = parse_enum_q_nodes(r_raw['stderr'])
-        n_opt = parse_enum_q_nodes(r_opt['stderr'])
+        n_raw = parse_enum_q_nodes(err_raw)
+        n_opt = parse_enum_q_nodes(err_opt)
         raw_nodes += n_raw; opt_nodes += n_opt
-        raw_q += r_raw['Q_count']; opt_q += r_opt['Q_count']
-        raw_t += dt_raw; opt_t += dt_opt
+        raw_q += len(lines_raw); opt_q += len(lines_opt)
+        raw_c_t += dc_raw; opt_c_t += dc_opt
+        raw_f_t += df_raw; opt_f_t += df_opt
 
-        s_raw = sorted(s['Q'] for s in r_raw['survivors'])
-        s_opt = sorted(s['Q'] for s in r_opt['survivors'])
+        s_raw = sorted(s['Q'] for s in surv_raw)
+        s_opt = sorted(s['Q'] for s in surv_opt)
         assert s_raw == s_opt, (
             f'SURVIVOR MISMATCH on ({case}, t={t}, delta={delta}, L={L}): '
             f'RAW={s_raw} vs OPT={s_opt}'
         )
-        for s in r_opt['survivors']:
+        for s in surv_opt:
             all_survivors.append((case, t, delta, L, d, s))
 
-        if n_raw >= 5000 or s_opt:
+        if n_raw >= 50000:
             nred = (n_raw / n_opt) if n_opt else float('inf')
             print(f'  ({case},t={t},d={delta},L={L:2d},deg={d:2d}) '
-                  f'RAW: {n_raw:8d} nodes / {r_raw["Q_count"]:5d} Q ({dt_raw:.3f}s) | '
-                  f'OPT: {n_opt:7d} nodes / {r_opt["Q_count"]:4d} Q ({dt_opt:.3f}s) | '
+                  f'RAW: {n_raw:8d} nodes / {len(lines_raw):5d} Q (C {dc_raw:.3f}s, py {df_raw:.3f}s) | '
+                  f'OPT: {n_opt:7d} nodes / {len(lines_opt):4d} Q (C {dc_opt:.3f}s, py {df_opt:.3f}s) | '
                   f'{nred:6.1f}x nodes | surv={len(s_opt)}')
 
+    raw_tot = raw_c_t + raw_f_t
+    opt_tot = opt_c_t + opt_f_t
     node_speedup = (raw_nodes / opt_nodes) if opt_nodes else float('inf')
-    wall_speedup = (raw_t / opt_t) if opt_t > 0 else float('inf')
+    c_speedup = (raw_c_t / opt_c_t) if opt_c_t > 0 else float('inf')
+    wall_speedup = (raw_tot / opt_tot) if opt_tot > 0 else float('inf')
     print(f'\n  TOTAL Stage-2 (trace -1, d<={d_max}, {len(tasks)} tasks):')
-    print(f'    RAW (no in-tree whole_lb): {raw_nodes:,} nodes, {raw_q:,} Q, {raw_t:.3f}s')
-    print(f'    OPT (v0.2 in-tree prunes): {opt_nodes:,} nodes, {opt_q:,} Q, {opt_t:.3f}s')
-    print(f'    Speedup: {node_speedup:.2f}x fewer nodes, {wall_speedup:.2f}x wall time')
-    print(f'    AM-GM survivors (L>=2, d<={d_max}): {len(all_survivors)}')
-    for item in all_survivors:
-        print('      SURVIVOR:', item)
+    print(f'    RAW (no in-tree whole_lb): {raw_nodes:,} nodes, {raw_q:,} Q | C={raw_c_t:.3f}s, Python/SymPy={raw_f_t:.3f}s, total={raw_tot:.3f}s')
+    print(f'    OPT (v0.2 in-tree prunes): {opt_nodes:,} nodes, {opt_q:,} Q | C={opt_c_t:.3f}s, Python/SymPy={opt_f_t:.3f}s, total={opt_tot:.3f}s')
+    print(f'    Speedup: {node_speedup:.2f}x fewer nodes, {raw_q / max(opt_q, 1):.2f}x fewer Q, {c_speedup:.2f}x C enum_q, {wall_speedup:.2f}x total wall')
+    print(f'    AM-GM survivors (L>=2, d<={d_max}): {len(all_survivors)} (note: AM-GM pre-simplex survivors; Stage-1 simplex eliminates L>=2 at trace -1)')
 
     print('\n=== [3] factor_branch.py Exact Partition Cross-Check (Trace -1) ===')
     import factor_branch as fb

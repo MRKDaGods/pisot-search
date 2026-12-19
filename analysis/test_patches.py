@@ -275,7 +275,13 @@ def test_factor_branch():
     # Also check (A, 10, 0, 12) gets 100% pruned
     brs_kill = fb.branch_plan('A', 10, 0, 12)
     assert sum(1 for b in brs_kill if b['status'] not in ('PRUNED_CEIL', 'PRUNED_SMYTH')) == 0
-    print(f'  PASS disjoint partition completeness: {checked} synthetic Q(y) across all 32 subsets landed in unique active branch; (A,10,0,12) 32/32 pruned!')
+    # Regression check for t_rem == 0 with L_rem > 1 (non-primitive content, e.g. 2*h3*h5*h21 in (B,4,1,4,tr=-1)):
+    brs_b414 = {tuple(b['S']): b for b in fb.branch_plan('B', 4, 1, 4, trace_k=1)}
+    for key in [('h3', 'h5', 'h21'), ('h5', 'h22'), ('h7', 'h21')]:
+        assert brs_b414[key]['status'] == 'LEAF_EXACT' and brs_b414[key]['L_rem'] == 2, (
+            f'Regression fail on t_rem=0, L_rem=2 for {key}: {brs_b414[key]}'
+        )
+    print(f'  PASS disjoint partition completeness: {checked} synthetic Q(y) + t_rem=0/L_rem>1 content regression; (A,10,0,12) 32/32 pruned!')
 
 # ---------------------------------------------------------------------------
 # TEST 5: Verify merged old_racer/ledger.jsonl integrity!
