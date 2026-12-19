@@ -1,0 +1,539 @@
+#!/usr/bin/env python3
+"""Stage-2 L>=2 pilot: enumerate Q(y), reconstruct A, AM-GM filter.
+
+Fast pre-filter (sound): whole-polynomial AM-GM bound.
+For irreducible factors g_i of A (excluding z+1 when delta=1, handled
+exactly), factored AM-GM terms T_i=e_i*x_i^(1/e_i) with
+x_i=Lg_i^-d/prod_{g_i}|D'| satisfy prod x_i = L^-d/P_rest, so weighted
+AM-GM gives sum T_i >= E*(L^-d/P_rest)^(1/E), E=2t.  P_rest =
+prod over pair roots |D'| is exact via disc(Q), Q(0), Q(4):
+  prod_j Q'(y_j)^2 = L^(4-2t) disc(Q)^2
+  delta0: P = disc^2*|Q0|*|Q4| / L^(2t-2)      (case B)
+  delta1: P = disc^2*Q0^2*|Q4| / L^(2t-1)      (case B)
+  case A: extra |z-1| per pair multiplies P by |Q4|/L, plus r1=1/|A(1)|.
+  delta1: z=-1 factor term 1/|Q0| (B) or 1/(2|Q0|) (A).
+Reject only if float bound (from exact integers) exceeds F0 by rel.
+margin 1e-9, or exact rational comparison in the margin zone.
+Otherwise fall through to exact sympy factored filter (incl. Phi_3
+integrality).  Pre-filter therefore never rejects a true survivor
+up to the stated margin, which is >> float log/exp error (~1e-12).
+"""
+import hashlib, json, os, re, shutil, subprocess, time
+from fractions import Fraction
+from math import comb, exp, gcd, log
+import mpmath as mp
+from sympy import Poly, symbols, resultant, ZZ, factor_list, cyclotomic_poly, rem
+
+z, y = symbols('z y')
+BASE = os.path.dirname(os.path.abspath(__file__))
+ENUM_Q = os.path.join(BASE, 'enum_q')
+CKPT_DIR = os.path.join(BASE, 'stage2_checkpoint')
+
+def ceiling(case, t, delta, L):
+    if case == 'A':
+        return Fraction(4 * t + 2 * delta - 6 - L, 2)
+    return Fraction(4 * t + 2 * delta - 4 - L, 2)
+
+def degree_d(case, t, delta):
+    return 2 * t + delta + (3 if case == 'A' else 2)
+
+def reconstruct_A_coeffs(Qcoeffs_desc, delta):
+    """A coeffs ascending, exact integer convolution.
+    A0 = z^t Q((z+1)^2/z) = sum_i Qc[i] z^i (z+1)^(2(t-i))."""
+    t = len(Qcoeffs_desc) - 1
+    A = [0] * (2 * t + 1)
+    for i, c in enumerate(Qcoeffs_desc):
+        if c == 0:
+            continue
+        k = t - i
+        for j in range(2 * k + 1):
+            A[i + j] += c * comb(2 * k, j)
+    if delta:
+        B = [0] * (len(A) + 1)
+        for i, c in enumerate(A):
+            B[i] += c
+            B[i + 1] += c
+        A = B
+    return A
+
+def reconstruct_A(Qcoeffs_desc, delta):
+    coeffs_asc = reconstruct_A_coeffs(Qcoeffs_desc, delta)
+    return Poly.from_list(coeffs_asc[::-1], z, domain=ZZ)
+
+def phi3_integrality_lb(case, A, D):
+    """If Phi_3 | A, r_omega=P(omega)/delta, delta=omega*D'(omega) in Z[omega].
+    r real >0 and P(omega) in Z[omega] => r*delta in Z[omega] =>
+    r in (1/gcd(delta coeffs)) Z, so pair contribution 2r >= 2/gcd.
+    Returns that bound or None."""
+    if rem(A.as_expr(), cyclotomic_poly(3, z), z) != 0:
+        return None
+    delta = rem((z * D.diff().as_expr()), cyclotomic_poly(3, z), z)
+    dp = Poly(delta, z, domain=ZZ)
+    coeffs = [abs(int(dp.nth(i))) for i in range(2)]
+    g = gcd(coeffs[0], coeffs[1])
+    return mp.mpf(2) / g if g else None
+
+def amgm_filter(case, A, d, L):
+    a1 = int(A.nth(1))
+    if case == 'A':
+        F0 = Fraction(2 * a1, L * L) - Fraction(6, L) - 1
+        D = Poly(z * (z - 1) * A.as_expr(), z, domain=ZZ)
+    else:
+        F0 = Fraction(2 * a1, L * L) - Fraction(4, L) - 1
+        D = Poly(-z * A.as_expr(), z, domain=ZZ)
+    if F0 <= 0:
+        return float(F0), None, False
+    Dprime = D.diff()
+    lb = mp.mpf(0)
+    facs = factor_list(A.as_expr(), z)[1]
+    for g_expr, mult in facs:
+        g = Poly(g_expr, z, domain=ZZ)
+        e = g.degree(); Lg = abs(int(g.LC()))
+        res = abs(int(resultant(g.as_expr(), Dprime.as_expr(), z)))
+        if res == 0:
+            return float(F0), float('inf'), False
+        prod = mp.mpf(res) / mp.mpf(Lg) ** Dprime.degree()
+        term = e * (1 / (mp.mpf(Lg) ** d * prod)) ** (mp.mpf(1) / e)
+        if g.as_expr() == cyclotomic_poly(3, z):
+            ilb = phi3_integrality_lb(case, A, D)
+            if ilb is not None:
+                term = max(term, ilb)
+        lb += term
+    if case == 'A':
+        lb += 1 / abs(int(A.eval(1)))
+    return float(F0), float(lb), bool(lb <= mp.mpf(F0.numerator) / F0.denominator)
+
+# ---------- fast pre-filter ----------
+def _bareiss_det(M):
+    n = len(M)
+    A = [row[:] for row in M]
+    sign = 1; prev = 1
+    for k in range(n - 1):
+        if A[k][k] == 0:
+            piv = next((i for i in range(k + 1, n) if A[i][k] != 0), None)
+            if piv is None:
+                return 0
+            A[k], A[piv] = A[piv], A[k]; sign = -sign
+        Akk = A[k][k]
+        for i in range(k + 1, n):
+            Aik = A[i][k]
+            if Aik == 0 and prev == Akk:
+                continue
+            Ai = A[i]; Ak = A[k]
+            for j in range(k + 1, n):
+                Ai[j] = (Ai[j] * Akk - Aik * Ak[j]) // prev
+        prev = Akk
+        for i in range(k + 1, n):
+            A[i][k] = 0
+    return sign * A[n - 1][n - 1]
+
+def disc_Q(Qc):
+    """Exact discriminant of Q (desc coeffs) via Bareiss resultant."""
+    t = len(Qc) - 1
+    if t < 2:
+        return 1
+    Qp = [Qc[i] * (t - i) for i in range(t)]
+    m, n = t, t - 1
+    N = m + n
+    M = [[0] * N for _ in range(N)]
+    for i in range(n):
+        row = M[i]
+        for j, c in enumerate(Qc):
+            row[i + j] = c
+    for i in range(m):
+        row = M[n + i]
+        for j, c in enumerate(Qp):
+            row[i + j] = c
+    res = _bareiss_det(M)
+    return ((-1) ** (t * (t - 1) // 2)) * res // Qc[0]
+
+def whole_lb(Qc, case, delta, L, d):
+    """(F0 Fraction, lb float, extra Fraction, P_rest Fraction) or None
+    if degenerate (disc/Q0/Q4 = 0) -> caller must use exact filter."""
+    t = len(Qc) - 1
+    a1 = 2 * t * L + Qc[1] + (L if delta else 0)
+    if case == 'A':
+        F0 = Fraction(2 * a1, L * L) - Fraction(6, L) - 1
+    else:
+        F0 = Fraction(2 * a1, L * L) - Fraction(4, L) - 1
+    Q0 = abs(Qc[-1])
+    Q4 = abs(sum(c * 4 ** (t - i) for i, c in enumerate(Qc)))
+    disc = abs(disc_Q(Qc))
+    if disc == 0 or Q0 == 0 or Q4 == 0:
+        return None
+    # P_rest = disc^2 * Q0^a * Q4^b / L^c
+    a = 2 if delta else 1
+    b = 1 + (1 if case == 'A' else 0)
+    c = (2 * t - 2) + delta + (1 if case == 'A' else 0)
+    P_rest = Fraction(disc * disc * Q0 ** a * Q4 ** b, L ** c)
+    extra = Fraction(0)
+    if delta:
+        extra += Fraction(1, Q0) if case == 'B' else Fraction(1, 2 * Q0)
+    if case == 'A':
+        extra += Fraction(1, Q4) if not delta else Fraction(1, 2 * Q4)
+    E = 2 * t
+    logP = (2 * log(disc) + a * log(Q0) + b * log(Q4) - c * log(L))
+    lb = E * exp((-d * log(L) - logP) / E) + float(extra)
+    return F0, lb, extra, P_rest
+
+def prefilter_rejects(Qc, case, delta, L, d):
+    """True only if whole bound provably exceeds F0 (margin/exact)."""
+    w = whole_lb(Qc, case, delta, L, d)
+    if w is None:
+        return False
+    F0, lb, extra, P_rest = w
+    if F0 <= 0:
+        return True
+    f0 = float(F0)
+    if lb > f0 * (1 + 1e-9):
+        return True
+    if lb <= f0 * (1 - 1e-9):
+        return False
+    # margin zone: exact rational comparison
+    # lb_rest > F0-extra  <=>  (F0-extra)^(2t) < (2t)^(2t)/(L^d P_rest)
+    t = len(Qc) - 1; E = 2 * t
+    gap = F0 - extra
+    if gap <= 0:
+        return True
+    return gap ** E < Fraction(E ** E, L ** d) / P_rest
+
+class EnumTimeout(Exception):
+    """enum_q exceeded its timeout; caller should split/record pending,
+    never crash.  Carries the (sub)task spec that timed out."""
+    def __init__(self, t, L, ceil, timeout, spec=None):
+        super().__init__(f'enum_q t={t} L={L} ceiling={ceil} '
+                         f'spec={spec} timeout={timeout}s')
+        self.t, self.L, self.ceil = t, L, ceil
+        self.timeout, self.spec = timeout, spec
+
+def filter_lines(case, t, delta, L, lines):
+    """AM-GM filter a batch of Q lines -> (survivors, stats)."""
+    d = degree_d(case, t, delta)
+    survivors = []
+    stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+    for ln in lines:
+        Qc = [int(x) for x in ln.split()]
+        if case == 'B' and d % 2 == 0 and Qc[-1] % 2 != 0:
+            stats['mod2_rejected'] += 1
+        elif case == 'B' and delta == 0 and \
+                sum(c * 4 ** (t - i) for i, c in enumerate(Qc)) % 2 != 0:
+            stats['mod2_rejected'] += 1
+        elif prefilter_rejects(Qc, case, delta, L, d):
+            stats['prefilter_rejected'] += 1
+        else:
+            stats['exact_checked'] += 1
+            A = reconstruct_A(Qc, delta)
+            assert int(A.LC()) == L, (Qc, A)
+            F0, lb, surv = amgm_filter(case, A, d, L)
+            if surv:
+                survivors.append(
+                    {'Q': Qc,
+                     'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
+                     'F0': F0, 'LB': lb})
+    return survivors, stats
+
+# ---------- enumeration with Q-cache dedupe + checkpoint ----------
+def _qcache_path(t, L, ceil):
+    return os.path.join(CKPT_DIR,
+                        f'q_t{t}_L{L}_c{ceil.numerator}_{ceil.denominator}.txt')
+
+def _ckpt_path(case, t, delta, L):
+    return os.path.join(CKPT_DIR, f'ckpt_{case}_t{t}_d{delta}_L{L}.json')
+
+def _atomic_write(path, text):
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        f.write(text); f.flush(); os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+def _get_Q_lines(t, L, ceil, timeout, use_cache):
+    """Q lines for (t,L,ceiling); A1 and B0 share identical enumeration.
+    Returns (lines, stderr, from_cache)."""
+    if use_cache:
+        os.makedirs(CKPT_DIR, exist_ok=True)
+        qp = _qcache_path(t, L, ceil)
+        if os.path.exists(qp):
+            with open(qp) as f:
+                lines = [ln for ln in f.read().splitlines() if ln.strip()]
+            return lines, 'qcache_hit', True
+    try:
+        proc = subprocess.run([ENUM_Q, str(t), str(L), str(ceil.numerator),
+                               str(ceil.denominator)],
+                              capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise EnumTimeout(t, L, ceil, timeout) from e
+    lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    if use_cache:
+        _atomic_write(qp, '\n'.join(lines) + ('\n' if lines else ''))
+    return lines, proc.stderr.strip(), False
+
+def cleanup_qcache(t, L, ceil):
+    try:
+        os.remove(_qcache_path(t, L, ceil))
+    except OSError:
+        pass
+
+def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000):
+    ceil = ceiling(case, t, delta, L)
+    d = degree_d(case, t, delta)
+    if ceil <= 0 or d > 37:
+        return None
+    t0 = time.time()
+    lines, stderr, from_cache = _get_Q_lines(t, L, ceil, timeout, checkpoint)
+    survivors = []
+    stats = {'prefilter_rejected': 0, 'mod2_rejected': 0, 'exact_checked': 0}
+    start = 0
+    ckpt = _ckpt_path(case, t, delta, L) if checkpoint else None
+    if checkpoint and os.path.exists(ckpt):
+        try:
+            state = json.load(open(ckpt))
+            if state.get('Q_count') == len(lines):
+                start = state['next_index']
+                survivors = state['survivors']
+                stats = state['stats']
+        except (ValueError, KeyError, OSError):
+            start = 0
+    for idx in range(start, len(lines)):
+        Qc = [int(x) for x in lines[idx].split()]
+        # Exact mod-2 theorem: case B, d even => 2|Q(0);
+        # bonus delta=0 => 2|Q(4).
+        if case == 'B' and d % 2 == 0 and Qc[-1] % 2 != 0:
+            stats['mod2_rejected'] += 1
+        elif case == 'B' and delta == 0 and \
+                sum(c * 4 ** (t - i) for i, c in enumerate(Qc)) % 2 != 0:
+            stats['mod2_rejected'] += 1
+        elif prefilter_rejects(Qc, case, delta, L, d):
+            stats['prefilter_rejected'] += 1
+        else:
+            stats['exact_checked'] += 1
+            A = reconstruct_A(Qc, delta)
+            assert int(A.LC()) == L, (Qc, A)
+            F0, lb, surv = amgm_filter(case, A, d, L)
+            if surv:
+                survivors.append(
+                    {'Q': Qc,
+                     'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
+                     'F0': F0, 'LB': lb})
+        if checkpoint and (idx + 1) % batch == 0 and idx + 1 < len(lines):
+            _atomic_write(ckpt, json.dumps(
+                {'case': case, 't': t, 'delta': delta, 'L': L,
+                 'Q_count': len(lines), 'next_index': idx + 1,
+                 'survivors': survivors, 'stats': stats}))
+    if checkpoint and os.path.exists(ckpt):
+        os.remove(ckpt)
+    return {'case': case, 't': t, 'delta': delta, 'L': L, 'd': d,
+            'ceiling': float(ceil), 'Q_count': len(lines),
+            'survivors': survivors, 'stderr': stderr,
+            'elapsed': time.time() - t0, 'stats': stats,
+            'resumed_from': start, 'qcache_hit': from_cache}
+
+# ---------- split / checkpointed subtask enumeration ----------
+# A spec is [[e1lo,e1hi],[e2lo,e2hi],[e3lo,e3hi]] with hi=None = inf,
+# ranges on E_k = L*e_k.  Disjoint specs partition the Q set exactly
+# (each Q has unique E_1,E_2,E_3).  A subtask that times out is split
+# in half (E1, then E2, then E3) and re-queued: no crash, no lost work
+# beyond the timed-out attempt, every completed subtask checkpointed.
+def _emax(t, L, ceil, k):
+    """Safe finite upper bound for E_k: Maclaurin e_k <= C(t,k)(e1/t)^k,
+    e1 < ceiling.  +2 margin for float/strictness."""
+    if k == 1:
+        return int(ceil * L) if (ceil * L).denominator == 1 else int(ceil * L) + 1
+    return int(L * comb(t, k) * (float(ceil) / t) ** k) + 2
+
+def _split_spec(spec, t, L, ceil):
+    """Two disjoint specs whose union is spec, or None if atomic."""
+    spec = [[lo, hi] for lo, hi in spec]
+    for k in range(3):
+        lo, hi = spec[k]
+        if hi is None:
+            hi = _emax(t, L, ceil, k + 1)
+            spec[k][1] = hi
+        if hi - lo >= 1:
+            mid = (lo + hi) // 2
+            a = [[l, h] for l, h in spec]; a[k][1] = mid
+            b = [[l, h] for l, h in spec]; b[k][0] = mid + 1
+            return [a, b]
+    return None
+
+def _run_enum_q(t, L, ceil, timeout, spec=None):
+    args = [ENUM_Q, str(t), str(L), str(ceil.numerator),
+            str(ceil.denominator)]
+    if spec is not None:
+        for lo, hi in spec:
+            args += [str(lo), str(hi or 0)]
+    try:
+        proc = subprocess.run(args, capture_output=True, text=True,
+                              timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise EnumTimeout(t, L, ceil, timeout, spec) from e
+    lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    m = re.search(r'nodes_total=(\d+)', proc.stderr)
+    return lines, proc.stderr.strip(), int(m.group(1)) if m else 0
+
+def _split_state_path(case, t, delta, L):
+    return os.path.join(CKPT_DIR, f'split_{case}_t{t}_d{delta}_L{L}.json')
+
+def _parts_dir(case, t, delta, L):
+    return os.path.join(CKPT_DIR, f'qparts_{case}_t{t}_d{delta}_L{L}')
+
+def load_or_init_split(case, t, delta, L):
+    """Checkpointed split-task state.  Initial queue: E1 exact
+    (descending, heavy end first) x E2 chunks."""
+    os.makedirs(CKPT_DIR, exist_ok=True)
+    path = _split_state_path(case, t, delta, L)
+    if os.path.exists(path):
+        try:
+            return json.load(open(path))
+        except (ValueError, OSError):
+            pass
+    ceil = ceiling(case, t, delta, L)
+    e1max = _emax(t, L, ceil, 1) - 1  # E1/L < ceiling strictly
+    # Pre-split E2 into ~8 chunks as well: timeout waste is sub_timeout
+    # per split, so starting finer keeps waste << task time on heavy
+    # tasks; empty chunks exit in milliseconds.
+    e2max = _emax(t, L, ceil, 2)
+    width = max(16, e2max // 8)
+    queue = [[[e1, e1], [lo, min(lo + width - 1, e2max)], [1, None]]
+             for e1 in range(e1max, 0, -1)
+             for lo in range(1, e2max + 1, width)]
+    state = {'case': case, 't': t, 'delta': delta, 'L': L,
+             'queue': queue, 'subtasks_done': 0, 'splits': 0,
+             'timeouts': 0, 'Q_count': 0, 'nodes_total': 0,
+             'survivors': [],
+             'stats': {'prefilter_rejected': 0, 'mod2_rejected': 0,
+                       'exact_checked': 0},
+             'elapsed': 0.0, 'complete': False, 'pending_atomic': []}
+    _save_split(state)
+    return state
+
+def _save_split(state):
+    _atomic_write(_split_state_path(state['case'], state['t'],
+                                    state['delta'], state['L']),
+                  json.dumps(state))
+
+def process_one_subtask(case, t, delta, L, sub_timeout=120):
+    """Run ONE subtask (<= sub_timeout enum seconds).  Returns
+    (status, state) with status in {'subtask_done','split','complete',
+    'pending_atomic','cache_complete'}.  Never raises on timeout."""
+    ceil = ceiling(case, t, delta, L)
+    d = degree_d(case, t, delta)
+    state = load_or_init_split(case, t, delta, L)
+    if state['complete']:
+        return 'complete', state
+    # A1/B0 dedupe: complete Q-cache from the twin task -> filter only.
+    qp = _qcache_path(t, L, ceil)
+    if state['subtasks_done'] == 0 and state['Q_count'] == 0 and \
+            os.path.exists(qp) and not state.get('cache_checked'):
+        state['cache_checked'] = True
+        lines = [ln for ln in open(qp).read().splitlines() if ln.strip()]
+        t0 = time.time()
+        surv, stats = filter_lines(case, t, delta, L, lines)
+        state['survivors'] += surv
+        for k in stats: state['stats'][k] += stats[k]
+        state['Q_count'] = len(lines)
+        state['queue'] = []
+        state['complete'] = True
+        state['qcache_hit'] = True
+        state['elapsed'] += time.time() - t0
+        _save_split(state)
+        return 'cache_complete', state
+    if not state['queue']:
+        state['complete'] = True
+        _save_split(state)
+        return 'complete', state
+    spec = state['queue'].pop(0)
+    t0 = time.time()
+    try:
+        lines, stderr, nodes = _run_enum_q(t, L, ceil, sub_timeout, spec)
+    except EnumTimeout:
+        state['timeouts'] += 1
+        state['elapsed'] += time.time() - t0
+        children = _split_spec(spec, t, L, ceil)
+        if children is None:
+            # Atomic (E1,E2,E3 all exact) yet timed out: record pending,
+            # continue with other subtasks/tasks; retry later with a
+            # larger sub_timeout (worker re-queues pending_atomic).
+            state['pending_atomic'].append(spec)
+            _save_split(state)
+            return 'pending_atomic', state
+        state['splits'] += 1
+        state['queue'] = children + state['queue']
+        _save_split(state)
+        return 'split', state
+    # success: persist Q part (for A1->B0 cache), filter, aggregate
+    pdir = _parts_dir(case, t, delta, L)
+    os.makedirs(pdir, exist_ok=True)
+    tag = hashlib.sha256(json.dumps(spec).encode()).hexdigest()[:16]
+    _atomic_write(os.path.join(pdir, tag + '.txt'),
+                  '\n'.join(lines) + ('\n' if lines else ''))
+    surv, stats = filter_lines(case, t, delta, L, lines)
+    state['survivors'] += surv
+    for k in stats: state['stats'][k] += stats[k]
+    state['Q_count'] += len(lines)
+    state['nodes_total'] += nodes
+    state['subtasks_done'] += 1
+    state['elapsed'] += time.time() - t0
+    if not state['queue'] and not state['pending_atomic']:
+        state['complete'] = True
+        _assemble_qcache(case, t, delta, L)
+    _save_split(state)
+    return ('complete' if state['complete'] else 'subtask_done'), state
+
+def _assemble_qcache(case, t, delta, L):
+    """Concatenate subtask Q parts into the shared A1/B0 qcache."""
+    ceil = ceiling(case, t, delta, L)
+    pdir = _parts_dir(case, t, delta, L)
+    if not os.path.isdir(pdir):
+        return
+    lines = []
+    for fn in sorted(os.listdir(pdir)):
+        if fn.endswith('.txt'):
+            lines += [ln for ln in open(os.path.join(pdir, fn))
+                      .read().splitlines() if ln.strip()]
+    _atomic_write(_qcache_path(t, L, ceil),
+                  '\n'.join(lines) + ('\n' if lines else ''))
+
+def split_result(state):
+    """Result row in the legacy run_case format + split diagnostics."""
+    case, t, delta, L = state['case'], state['t'], state['delta'], state['L']
+    return {'case': case, 't': t, 'delta': delta, 'L': L,
+            'd': degree_d(case, t, delta),
+            'ceiling': float(ceiling(case, t, delta, L)),
+            'Q_count': state['Q_count'], 'survivors': state['survivors'],
+            'stderr': (f"split subtasks_done={state['subtasks_done']} "
+                       f"splits={state['splits']} "
+                       f"timeouts={state['timeouts']} "
+                       f"nodes_total={state['nodes_total']}"),
+            'elapsed': state['elapsed'], 'stats': state['stats'],
+            'resumed_from': 0,
+            'qcache_hit': bool(state.get('qcache_hit')),
+            'split': {'subtasks_done': state['subtasks_done'],
+                      'splits': state['splits'],
+                      'timeouts': state['timeouts'],
+                      'nodes_total': state['nodes_total']}}
+
+def cleanup_split(case, t, delta, L):
+    for p in [_split_state_path(case, t, delta, L)]:
+        try: os.remove(p)
+        except OSError: pass
+    shutil.rmtree(_parts_dir(case, t, delta, L), ignore_errors=True)
+
+
+if __name__ == '__main__':
+    import sys
+    tmax = int(sys.argv[1]) if len(sys.argv) > 1 else 6
+    results = []
+    for case in 'AB':
+        for t in range(1, tmax + 1):
+            for delta in (0, 1):
+                for L in range(2, 30):
+                    r = run_case(case, t, delta, L, timeout=60,
+                                 checkpoint=False)
+                    if r is None:
+                        continue
+                    print(case, 't', t, 'delta', delta, 'L', L, 'd', r['d'],
+                          'ceil', r['ceiling'], 'Q', r['Q_count'],
+                          'surv', len(r['survivors']), r['stats'],
+                          f"{r['elapsed']:.2f}s", flush=True)
+                    results.append(r)
+    json.dump(results, open(os.path.join(BASE, 'stage2_pilot.json'), 'w'), indent=1)

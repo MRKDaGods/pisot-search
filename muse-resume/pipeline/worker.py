@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Single-worker checkpointed pipeline worker.
+
+Stage A: exact Z[omega] kill check for d=37 L=1 survivor + controls summary.
+Stage B: Stage-2 Q(y) enumeration for L>=2, t increasing, both cases,
+         AM-GM + Phi_3 integrality filter, results appended to
+         stage2_results.jsonl (resume: completed keys skipped).
+Progress: progress_pipeline.txt rewritten after each (case,t,delta,L) task.
+
+L caps modes (--caps-mode):
+  none    unconditional: L bounded only by trace ceiling >0 (default)
+  claimed CONDITIONAL: handoff 126db6cb degree-dependent caps table
+          (UNVERIFIED: Smyth LP/AM-GM coupling not specified; see
+          ../handoff_verify2/caps/REPORT.md)
+  weaker  CONDITIONAL: caps from our own Smyth LP + S-splitting
+          (LP-numeric modulo interval certificate; same report)
+  large   CONDITIONAL legacy: L<=16 A / L<=19 B (unverified)
+--assume-large-L-caps kept as alias for --caps-mode large.
+"""
+import argparse, json, os, time
+from stage1 import A_poly, write_progress
+from stage2 import (run_case, amgm_filter, ceiling, degree_d,
+                    cleanup_qcache, process_one_subtask, split_result,
+                    cleanup_split, load_or_init_split, EnumTimeout)
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+RESULTS = os.path.join(BASE, 'stage2_results.jsonl')
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--t-max', type=int, default=17)
+    ap.add_argument('--assume-large-L-caps', action='store_true')
+    ap.add_argument('--caps-mode', choices=['none','claimed','weaker','large'],
+                    default='none')
+    ap.add_argument('--task-timeout', type=int, default=3600,
+                    help='legacy whole-task timeout (unused in split mode)')
+    ap.add_argument('--sub-timeout', type=int, default=120,
+                    help='per-subtask enum_q timeout; on expiry the '
+                         'subtask splits in half and re-queues')
+    ap.add_argument('--window', type=int, default=4,
+                    help='tasks interleaved round-robin, one subtask '
+                         'each per cycle (no head-of-line blocking)')
+    ap.add_argument('--max-subtasks', type=int, default=0,
+                    help='stop after N subtasks (0=run to completion; '
+                         'for bounded tests)')
+    args = ap.parse_args()
+    t0 = time.time()
+    # Stage A exact check
+    A = A_poly([2, 3, 5, 7, 11, 13])
+    kill = amgm_filter('B', A, 37, 1)
+    ctrl = amgm_filter('A', A, 38, 1)
+    write_progress('stageA_zw_kill_check', time.time() - t0, 0, 0, 0,
+                   f'd37B_F0_LB_surv={kill}\nd38A_F0_LB_surv={ctrl}\n')
+    print('d37B kill check (F0,LB,survivor):', kill, flush=True)
+    print('d38A control (F0,LB,survivor):', ctrl, flush=True)
+    done = set()
+    if os.path.exists(RESULTS):
+        for ln in open(RESULTS):
+            if ln.strip():
+                r = json.loads(ln)
+                done.add((r['case'], r['t'], r['delta'], r['L']))
+    caps_mode = 'large' if args.assume_large_L_caps else args.caps_mode
+    # degree-dependent L caps by dmax row: (A,B); apply row with smallest dmax>=d
+    CLAIMED = [(22,6,9),(25,9,10),(28,9,12),(30,11,13),(32,11,13),
+               (34,12,14),(35,13,14),(36,13,15),(37,14,15)]
+    WEAKER = [(22,14,17),(25,15,19),(28,17,19),(30,17,20),(32,18,21),
+              (34,19,21),(35,19,22),(36,20,22),(37,20,23)]
+    def l_cap(case, d):
+        if caps_mode == 'none': return 60
+        if caps_mode == 'large': return 16 if case=='A' else 19
+        table = CLAIMED if caps_mode=='claimed' else WEAKER
+        for dmax,ca,cb in table:
+            if d <= dmax: return ca if case=='A' else cb
+        return 60
+    print('caps_mode=',caps_mode,flush=True)
+    tasks_done = len(done)
+    total_candidates = 0
+    # Task order (t, L, case, delta): A-delta1 immediately precedes its
+    # B-delta0 qcache twin; different cases/L interleave in the window.
+    pending = []
+    for t in range(1, args.t_max + 1):
+        for L in range(2, 61):
+            for case in 'AB':
+                for delta in (0, 1):
+                    if L > l_cap(case, degree_d(case, t, delta)):
+                        continue
+                    if ceiling(case, t, delta, L) <= 0 or \
+                            degree_d(case, t, delta) > 37:
+                        continue
+                    key = (case, t, delta, L)
+                    if key not in done:
+                        pending.append(key)
+    print(f'pending_tasks={len(pending)} done={tasks_done} '
+          f'window={args.window} sub_timeout={args.sub_timeout}',
+          flush=True)
+    subtasks_run = 0
+    active = []
+    while pending or active:
+        while pending and len(active) < args.window:
+            # B-delta0 shares Q enumeration with A-delta1 (same t,L):
+            # don't activate it until its twin completes (qcache hit),
+            # else both enumerate the same Q set concurrently.
+            nxt = None
+            for i, k in enumerate(pending):
+                twin = ('A', k[1], 1, k[3])
+                if k[0] == 'B' and k[2] == 0 and \
+                        (twin in active or twin in pending):
+                    continue
+                nxt = pending.pop(i); break
+            if nxt is None:
+                break
+            active.append(nxt)
+        for key in list(active):
+            case, t, delta, L = key
+            write_progress(f'stage2_{case}_t{t}_delta{delta}_L{L}',
+                           time.time() - t0, tasks_done, 0,
+                           total_candidates,
+                           f'running_task={key} active={active}\n')
+            try:
+                status, state = process_one_subtask(
+                    case, t, delta, L, sub_timeout=args.sub_timeout)
+            except EnumTimeout as e:
+                # Belt-and-braces: process_one_subtask handles timeouts
+                # internally; never let one task kill the worker.
+                print(key, 'EnumTimeout (recorded pending):', e,
+                      flush=True)
+                status, state = 'split', load_or_init_split(case, t, delta, L)
+            except Exception as e:  # keep other tasks moving
+                print(key, 'ERROR (task left pending, continuing):',
+                      repr(e), flush=True)
+                active.remove(key)
+                pending.append(key)  # retry after other tasks
+                continue
+            subtasks_run += 1
+            print(key, status,
+                  f"queue={len(state['queue'])} "
+                  f"subtasks_done={state['subtasks_done']} "
+                  f"splits={state['splits']} Q={state['Q_count']} "
+                  f"surv={len(state['survivors'])}", flush=True)
+            if status in ('complete', 'cache_complete'):
+                r = split_result(state)
+                total_candidates += len(r['survivors'])
+                with open(RESULTS, 'a') as f:
+                    f.write(json.dumps(r) + '\n'); f.flush()
+                    os.fsync(f.fileno())
+                tasks_done += 1
+                active.remove(key)
+                cleanup_split(case, t, delta, L)
+                if not (case == 'A' and delta == 1):
+                    cleanup_qcache(t, L, ceiling(case, t, delta, L))
+                print(key, 'COMPLETE Q', r['Q_count'], 'surv',
+                      len(r['survivors']), r['stderr'], flush=True)
+            if args.max_subtasks and subtasks_run >= args.max_subtasks:
+                write_progress('pipeline_paused_max_subtasks',
+                               time.time() - t0, tasks_done, 0,
+                               total_candidates,
+                               f'subtasks_run={subtasks_run} '
+                               f'active={active}\n')
+                print('paused after', subtasks_run, 'subtasks; '
+                      'state checkpointed, rerun to resume', flush=True)
+                return
+    write_progress('pipeline_done', time.time() - t0, tasks_done, 0,
+                   total_candidates, '')
+
+if __name__ == '__main__':
+    main()
