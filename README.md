@@ -1,82 +1,104 @@
 # Pisot Trace −2 Minimality & Negative-Trace Prime Recurrence
 
-Research repository for the negative-trace Pisot polynomial minimality project ($D(k)$, focused on $D(2) \stackrel{?}{=} 38$).
+Computational and analytic research repository for the negative-trace Pisot polynomial minimality problem: determining the minimal degree $D(k)$ of an irreducible Pisot polynomial of trace $-k$, with primary focus on $D(2) \stackrel{?}{=} 38$ (and $D(1) = 16$ as an exact end-to-end control).
 
-## Directory Layout
+## Key Guides
 
-- `docs/`
-  - `Pisot-family-conjecture.md` — original research handoff and prime-recurrence conjecture.
-  - `muse-handoff.md` — mathematical breakthroughs, certified bounds, and upgraded half-dimension pipeline handoff for MUSE.
-- `analysis/` — Python analysis, certification, benchmarking, and verification scripts:
-  - `subagent1_cap_lp.py` (+ `subagent1_diag.py`, `subagent1_pool_search.py`, `subagent1_test_caps.py`) — 39-polynomial Smyth LP with strict-convexity certification and mod-2 resultant theorem ($L \le 14$ for $c_0=+1$, $L \le 15$ for $c_0=-1$ at $d \le 37$).
-  - `subagent2_lowL_hunt.py` — ground-up $L = 2, 3, 4$ enumeration, exact $\max \gamma(Q)$ tables, and Dirichlet + Babai LLL simplex sweeps.
-  - `subagent3_nonunit.py` (+ `test_construct.py`) — non-unit ($|c_0| \ge 2$) Herglotz/anti-Salem structure and bounds.
-  - `hunt_nonmonic.py` — fast Sturm-sequence scan of non-monic unit-circle polynomials.
-  - `audit_muse.py` — audit of MUSE's ledgers (`old_racer`, `race_new`, `pipeline`) and `stage2.py` `whole_lb()` verification.
-  - `bench_intree_lb.py` & `bench_fulltree.py` — benchmarks for the ledger-compatible in-tree Schur–Hermite `whole_lb` + $w = 4-y$ pruning in `enum_q.c` (8x–77x speedup).
-  - `test_patches.py` — offline verification suite covering `enum_u2.c`, `enum_q.c` (Schur $[0,4]$, AM-GM $E_1$, $w=4-y$, $u=2-y$ tail bounds, `whole_lb`, `ENUM_Q_TRACE`), `factor_branch.py` (50k-point grid & disjoint partition completeness), driver syntax/hooks, and merged `old_racer/ledger.jsonl` integrity.
-- `muse-resume/` — full extracted MUSE resume bundle (`old_racer/`, `race_new/`, `pipeline/`, `derivative_sieve/`, `optimization/`, `optimization2/`, `handoff_verify/`, `handoff_verify2/`, `inputs/`, `AI_HANDOFF.md`, `README_RESUME.md`).
-  - `pipeline/factor_branch.py` — disjoint factor-branching driver over $\{h_3, h_5, h_7, h_{21}, h_{22}\}$ with a 3-member Pareto strictly-convex certified unconditional Smyth lower bound ($\lambda \approx 1.706$) for high-$t$ ($t \ge 10$) tasks.
-  - `pipeline/stage1_lll.py` — fast exact Stage-1 residue-simplex certifier using LLL basis reduction + interval branch-and-bound (`--self-test`, `--check-results`); certifies all `t=9` and `t=10` AM-GM survivors empty in ~0.2s each and recovers `d16A` (`trace -1`).
-  - `pipeline/watchdog.sh` (+ `stop_watchdog.sh`, `stop_watchdog.ps1`, `watch_status.py`) — detached WSL2 self-healing watchdog & zero-token `ntfy.sh` / Telegram phone notifier.
+- **[Frontier AI Optimization Handoff (`docs/FABLE_OPTIMIZATION_HANDOFF.md`)](docs/FABLE_OPTIMIZATION_HANDOFF.md)** — Self-contained mathematical & algorithmic brief for frontier AI collaborators (e.g., Fable): exact inventory of `v0.3` prunes, the $t \ge 10$ combinatorial bottleneck, and concrete research angles including **Euclidean tensor geometry**, moment/SOS relaxations, Hermite/Bezoutian positive-definiteness, and sharper Smyth duals.
+- **[CPU Cluster Pilot & Scalability Guide (`docs/CLUSTER_PILOT.md`)](docs/CLUSTER_PILOT.md)** — Architecture rationale (why CPU cluster over GPU), build instructions, automated strong/weak scaling pilot benchmark (`cluster/pilot_bench.py`), and Slurm array-job deployment (`cluster/slurm_array.sbatch`).
+- **[Original Conjecture & Prime Recurrence (`docs/Pisot-family-conjecture.md`)](docs/Pisot-family-conjecture.md)** — Problem background and prime-recurrence family conjecture.
+- **[Mathematical Handoff (`docs/muse-handoff.md`)](docs/muse-handoff.md)** — Certified $L$-cap bounds, $\mathbb{Z}[\omega]$ integrality kills, and half-dimension pipeline derivation.
 
-> **Note on large ledgers:** `muse-resume/old_racer/ledger.jsonl` (~35 MB) and `muse-resume/race_new/ledger.jsonl` (~75 MB) are stored in this folder on disk and excluded from Git history via `.gitignore` (so the repo stays lightweight and pushable). The smaller `muse-resume/pipeline/stage2_results.jsonl` (~95 KB) and split checkpoints are tracked directly in Git.
+---
 
-## Rebuilding & Running on Linux / EPYC (v0.2)
+## Current Consolidated Verification Status (`v0.3`)
 
-Before resuming on Linux / EPYC, recompile the three updated C enumerators:
+Under `caps_mode=certified` ($d \le 37$, backed by `analysis/subagent1_cap_lp.py`), consolidated across laptop + MUSE shards into `muse-resume/pipeline/stage2_results.jsonl`:
 
-```bash
-cd muse-resume/pipeline && gcc -O3 -march=native -o enum_q enum_q.c -lm
-cd ../old_racer && gcc -O3 -march=native -o enum_r2 enum_r2.c -lm && gcc -O3 -march=native -o enum_u2 enum_u2.c -lm
+| Half-degree $t$ | Degree $d$ | Tasks Completed | In Progress | AM-GM Survivors | Valid Trace −2 Pisot |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| $L = 1$ (exact) | $d = 37$ | Done (`Z[omega]` kill + LP) | — | 0 | **0** |
+| $2 \le t \le 8$ | $6\text{–}20$ | **161 / 161** (100%) | 0 | 0 | **0** |
+| $t = 9$ | $20\text{–}22$ | **25 / 26** (96.2%) | 1 (`B9 d1 L6`, 67.3%) | 29 done | **0** (all 29 certified empty) |
+| $t = 10$ | $22\text{–}24$ | **4 / 33** | 8 (4.78B nodes) | 2 active (`B10 d1 L2`) | **0** (both certified empty) |
+
+- **All 31 AM-GM survivors** found to date (29 at $t=9$, 2 at $t=10$) are **100% certified empty** by exact LLL + interval branch-and-bound (`stage1_lll.py`, ~0.2 s each, 50-digit `mpmath` leaf verification).
+- **Exact controls pass:** `stage1_lll.py --self-test` recovers the unique `d16A` trace −1 Pisot polynomial in ~1.6 s; `bench_trace1.py` verifies `420/420` exact survivor parity with **0 false prunes**.
+
+---
+
+## Repository Layout
+
+```text
+pisot-trace-minus2/
+├── README.md                          # Project overview, status, and quick start
+├── docs/
+│   ├── FABLE_OPTIMIZATION_HANDOFF.md  # Frontier-AI optimization brief (Euclidean tensor geometry, etc.)
+│   ├── CLUSTER_PILOT.md               # CPU cluster pilot & Slurm scaling guide
+│   ├── Pisot-family-conjecture.md     # Conjecture & prime-recurrence background
+│   └── muse-handoff.md                # Mathematical breakthroughs & half-dimension pipeline derivation
+├── cluster/
+│   ├── build_linux.sh                 # Portable Linux/HPC build & self-test script
+│   ├── pilot_bench.py                 # Automated multi-core CPU scalability pilot benchmark
+│   ├── slurm_array.sbatch             # Lock-free Slurm job-array template (sharded execution)
+│   └── requirements.txt               # Minimal Python dependencies (sympy, mpmath)
+├── analysis/                          # Certification, LP caps, benchmarks, and offline test suite
+│   ├── subagent1_cap_lp.py            # 39-poly Smyth LP strict-convexity caps + mod-2 resultant theorem
+│   ├── subagent2_lowL_hunt.py         # Low-L enumeration & LLL simplex sweeps
+│   ├── subagent3_nonunit.py           # Non-unit (|c0| >= 2) Herglotz/anti-Salem bounds
+│   ├── bench_intree_lb.py             # In-tree pruning speedup benchmarks
+│   └── test_patches.py                # Offline correctness & zero-false-prune test suite
+└── muse-resume/
+    └── pipeline/                      # Primary v0.3 half-dimension unit pipeline
+        ├── enum_q.c                   # C branch-and-bound enumerator for totally positive Q(y) on (0,4)
+        ├── stage2.py                  # Exact AM-GM + Phi_3 integrality filter & prefix-split manager
+        ├── stage1_lll.py              # Exact LLL + interval B&B Stage-1 residue-simplex certifier
+        ├── worker.py                  # Multi-core continuous work-stealing & sharded worker
+        ├── factor_branch.py           # Disjoint factor-branching driver for high-t tasks
+        ├── merge_results.py           # Atomic, deduplicated shard-merger with survivor verification
+        ├── bench_trace1.py            # Isolated trace -1 (D(1)=16) end-to-end benchmark & control
+        ├── stage2_results.jsonl       # Consolidated completed Stage-2 results (375 tasks)
+        └── stage2_checkpoint/         # Consolidated resumable split checkpoints (9 active tasks)
 ```
 
-All existing ledger completions (`stage2_results.jsonl`, `stage2_checkpoint/split_*.json`, and the merged `old_racer/ledger.jsonl` containing 14,706 `(18,33,0)` + 60,218 `(19,35,0)` completed tasks) remain 100% valid and resume automatically.
+> **Large legacy ledgers:** `muse-resume/old_racer/ledger.jsonl` and `muse-resume/race_new/ledger.jsonl` are excluded via `.gitignore` to keep the repository lightweight.
 
-### Recommended Launch Commands
+---
 
-- **Half-dimension unit pipeline (multi-core, single machine or sharded across laptop + MUSE):**
-  ```bash
-  # Single machine:
-  cd muse-resume/pipeline
-  python3 worker.py --t-max 17 --caps-mode certified --workers 4 --window 4 --sub-timeout 120
+## Quick Start (Linux / WSL2 / HPC)
 
-  # Weighted 2/3 + 1/3 sharded split across laptop (4-6 workers) + MUSE (2 workers):
-  # On laptop (takes ~67% of tasks, A1/B0 twins kept paired):
-  python3 worker.py --t-max 17 --caps-mode certified --workers 4 --window 4 --shard 0,1/3 --sub-timeout 120
-  # On MUSE (takes remaining ~33% of tasks, zero overlap):
-  python3 worker.py --t-max 17 --caps-mode certified --workers 2 --window 4 --shard 2/3 --sub-timeout 120
+### 1. Build & Verify
 
-  # Merge results afterward (atomic, deduplicated, verifies survivor agreement):
-  python3 merge_results.py -o stage2_results.jsonl laptop_results.jsonl muse_results.jsonl
-  ```
-  (Use `--caps-mode weaker` for the conservative cap table; `--shard` also accepts `0/2` & `1/2` for a 50/50 split.)
-
-- **Factor-branching for high-$t$ ($t \ge 10$) tasks:**
-  ```bash
-  cd muse-resume/pipeline
-  python3 factor_branch.py --verify-aux
-  python3 factor_branch.py --plan A 12 1 12
-  python3 factor_branch.py --run B 9 1 4 --timeout 300
-  ```
-
-- **Full padded brute-force racer (`m=19` only, skipping redundant `m=18`):**
-  ```bash
-  cd muse-resume/old_racer
-  LEDGER_WORKERS=8 python3 ledger_driver.py --only-m19-a
-  ```
-  (Use `--m19-first` to run `(19,35,0)` first and stop early with `EARLY_PROOF_COMPLETE` if it finishes with 0 candidates.)
-
-### Trace −1 Benchmark Controls ($D(1) = 16$)
-
-Run the full isolated trace $-1$ benchmark (zero writes to trace $-2$ ledgers/checkpoints):
 ```bash
-cd muse-resume/pipeline
-python3 bench_trace1.py                # full Stage-2 (L>=2, d<=15, RAW vs OPT), factor_branch cross-check, & old_racer m=8
-python3 bench_trace1.py --d-max 16     # also include degree 16 L >= 2
+bash cluster/build_linux.sh
 ```
-Or run the multi-core worker directly in isolated trace $-1$ mode (writes to `stage2_results_tr1.jsonl` / `stage2_checkpoint_tr1/`):
+
+Or manually:
 ```bash
 cd muse-resume/pipeline
-python3 worker.py --trace-k 1 --caps-mode none --workers 8 --window 8
+gcc -O3 -march=native -o enum_q enum_q.c -lm
+python3 stage1_lll.py --self-test
+python3 bench_trace1.py
 ```
+
+### 2. Run Locally or Sharded
+
+```bash
+cd muse-resume/pipeline
+
+# Single machine (4 CPU workers):
+python3 worker.py --t-max 17 --caps-mode certified --workers 4 --window 6 --sub-timeout 120
+
+# Sharded across N nodes (zero overlap, A1/B0 twins kept paired):
+python3 worker.py --t-max 17 --caps-mode certified --workers 16 --window 18 --shard 0/8 --results-file results_0.jsonl
+
+# Atomically merge shard outputs:
+python3 merge_results.py -o stage2_results.jsonl stage2_results.jsonl results_*.jsonl
+```
+
+### 3. Run CPU Scalability Pilot
+
+```bash
+python3 cluster/pilot_bench.py --cores 1,2,4,8
+```
+See [`docs/CLUSTER_PILOT.md`](docs/CLUSTER_PILOT.md) for Slurm array submission and full cluster sizing.

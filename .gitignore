@@ -19,8 +19,13 @@ muse-resume/optimization2/enum_r
 muse-resume/optimization2/enum_u
 muse-resume/pipeline/enum_q
 
-# Local runtime logs and watchdog PID/stop files
+# Local runtime logs, watchdog files, and shard transfer bundles
 muse-resume/pipeline/laptop_worker.log
 muse-resume/pipeline/watchdog.log
 muse-resume/pipeline/watchdog.pid
 muse-resume/pipeline/STOP_WATCHDOG
+muse-resume/pipeline/*.zip
+muse-resume/pipeline/stage2_results_shard*.jsonl
+cluster/pilot_results/
+slurm-*.out
+slurm-*.err

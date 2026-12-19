@@ -1,6 +1,6 @@
-stage=stage2_B_t9_delta1_L4
-elapsed_sec=1724
-boxes_visited=357
+stage=stage2_parallel_4
+elapsed_sec=13
+boxes_visited=372
 lattice_points=0
 candidates=0
-running_task=('B', 9, 1, 4) active=[('B', 9, 1, 2), ('B', 9, 1, 3), ('B', 9, 1, 4), ('A', 9, 1, 5)]
+workers=4 in_flight=[('B', 9, 1, 2), ('B', 9, 1, 6), ('B', 9, 0, 7), ('B', 9, 0, 8)]

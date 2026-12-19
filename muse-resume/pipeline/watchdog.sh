@@ -12,7 +12,7 @@ cd "$PIPE_DIR" || exit 1
 
 WORKERS="${WORKERS:-4}"
 WINDOW="${WINDOW:-6}"
-SHARD="${SHARD:-0,1/3}"
+SHARD="${SHARD-}"
 CAPS_MODE="${CAPS_MODE:-certified}"
 SUB_TIMEOUT="${SUB_TIMEOUT:-120}"
 NTFY_TOPIC="${NTFY_TOPIC:-pisot-search}"
