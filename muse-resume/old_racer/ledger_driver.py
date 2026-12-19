@@ -447,6 +447,16 @@ class Driver:
                  f"split-on-timeout {self.budget}s, workers={self.workers}")
         for m, S, req, lo, hi in self.cases:
             self.run_case(m, S, req, lo, hi)
+            if (m, S, req) == (19, 35, 0):
+                leaves = self.ledger.leaves(case_dict(19, 35, 0))
+                if leaves and all(v["status"] == "completed" for v in leaves.values()):
+                    sols19 = sum(v["completion"]["candidate_count"] for v in leaves.values())
+                    if sols19 == 0:
+                        self.log(f"EARLY_PROOF_COMPLETE {time.strftime('%Y-%m-%dT%H:%M:%S%z')}: "
+                                 f"case (19,35,0) finished with 0 candidates -> no trace -2 Pisot "
+                                 f"polynomial of degree <= 37 exists (covers all units & non-units; "
+                                 f"modulo enum_r2/enum_u2 numeric margins, certified_complete=false)")
+                        break
         done_already = os.path.exists(os.path.join(self.base, "results.log")) and \
             "ALL_DONE" in open(os.path.join(self.base, "results.log")).read()
         if not done_already:
@@ -491,5 +501,11 @@ if __name__ == "__main__":
         print(f"imported {n} legacy branches; ledger tasks={len(d.ledger.tasks)}")
     elif "--smoke" in sys.argv:
         smoke()
+    elif "--only-m19-a" in sys.argv:
+        Driver(cases=[(19, 35, 0, 305, 580)]).run_all()
+    elif "--m19-first" in sys.argv:
+        m19_cases = [(19, 35, 0, 305, 580), (19, 37, 1, 321, 648),
+                     (18, 33, 0, 271, 514), (18, 35, 1, 287, 578)]
+        Driver(cases=m19_cases).run_all()
     else:
         Driver().run_all()

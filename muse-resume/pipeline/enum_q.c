@@ -22,18 +22,19 @@
 
 enum { MODE_RAW=0, MODE_A0=1, MODE_A1=2, MODE_B0=3, MODE_B1=4, MODE_A1B0=5 };
 
-int t, L, mode=MODE_RAW;
-double ceiling, logL=0.0, herm_const=0.0;
+int t, L, mode=MODE_RAW, trace_k=2;
+double ceiling, logL=0.0, herm_const=0.0, schur04_log=1e100;
 int m_pairs=0;
 long long nodes[64]={0}, solutions=0, max_nodes=0;
-double binom_[64][64];
+double binom_[64][64], pow2_[64];
 __int128 ibinom_[64][64];
 __int128 ipow4_[64], ipow2_[64];
 long long E_[64]; // E_k = L*e_k integer, E_[0] = L
 __int128 EW_[64]; // EW_k = L*e_k(4-y) exact positive integer, EW_[0] = L
+__int128 AU_[64]; // AU_k = L*a_k(u) exact signed integer for u = 2 - y
 long long elo[4]={0,1,1,1}, ehi[4]={0,0,0,0}; // prefix ranges, hi=0=inf
 double cur_F0=0.0, cur_log_disc_max=0.0;
-double u_mag_[64]; // binom(t, j) * (Qsum/t)^(j/2) precomputed at n=2
+double u_mag_[64], u_tail_[64]; // precomputed at n=2
 time_t start_time;
 
 static inline double eval_poly(double *g,int deg,double x){
@@ -131,26 +132,41 @@ void rec(int k,double *g,double *roots){
       double Q4_max = (n<t) ? (L * Ewn * pow_int(Ewn / Ewn1, t - n)) : ((double)ew_int);
       if(Q4_max < q_floor - 1e-12) continue;
 
-      // 3. Variance V and shifted u = 2 - y magnitude bound
+      // 3. Variance V, Schur [0,4] disc cap, and shifted u = 2 - y magnitude + tail bounds
+      __int128 au_sum = 0;
+      for(int i=0;i<=n;i++){
+        __int128 term = ibinom_[t-i][n-i] * ipow2_[n-i] * (__int128)E_[i];
+        if(i&1) au_sum -= term; else au_sum += term;
+      }
+      AU_[n] = (n&1) ? -au_sum : au_sum; // exact L * a_n(u)
       if(n==2){
         double e1 = (double)E_[1] / L;
         double e2 = (double)E / L;
         double V = ((double)(t - 1) / t) * e1 * e1 - 2.0 * e2;
         double Qsum = 4.0*t - 4.0*e1 + e1*e1 - 2.0*e2;
         if(V <= 1e-12 || Qsum <= 1e-12) continue;
-        cur_log_disc_max = (2*t - 2)*logL + m_pairs*log(V) + herm_const;
+        double log_disc_unit = fmin(m_pairs*log(V) + herm_const, schur04_log);
+        cur_log_disc_max = (2*t - 2)*logL + log_disc_unit;
         double qm = sqrt(Qsum / t);
         double qp = 1.0;
         for(int j=0;j<=t;j++){ u_mag_[j] = binom_[t][j] * qp; qp *= qm; }
+        double acc = 0.0;
+        for(int j=t;j>=0;j--){ u_tail_[j] = acc; acc += u_mag_[j] * pow2_[t - j]; }
       } else {
-        // Exact __int128 |L * a_n(u)| <= L * binom(t,n) * (Qsum/t)^(n/2)
-        __int128 au_int = 0;
-        for(int i=0;i<=n;i++){
-          __int128 term = ibinom_[t-i][n-i] * ipow2_[n-i] * (__int128)E_[i];
-          if(i&1) au_int -= term; else au_int += term;
-        }
-        double abs_au = fabs((double)au_int) / L;
+        double abs_au = fabs((double)AU_[n]) / L;
         if(abs_au > u_mag_[n] + 1e-6) continue;
+      }
+      // Symmetric u-space tail prunes: h(2)=|Q(0)|/L >= q_floor/L and (-1)^t h(-2)=|Q(4)|/L >= q_floor/L
+      {
+        double ph2 = 0.0, ph4 = 0.0;
+        for(int j=0;j<=n;j++){
+          double aj = (double)AU_[j] / L;
+          double w2 = pow2_[t - j];
+          ph2 += aj * w2;
+          ph4 += ((j&1) ? -aj : aj) * w2;
+        }
+        double req = q_floor / L - 1e-9;
+        if(ph2 + u_tail_[n] < req || ph4 + u_tail_[n] < req) continue;
       }
 
       // 4. Exact in-tree whole_lb AM-GM prune (Schur-Hermite disc + Q0_max + Q4_max)
@@ -210,6 +226,8 @@ int main(int argc,char**argv){
       else if(strcmp(mv,"A1B0")==0) mode=MODE_A1B0;
       else mode=MODE_RAW;
     }
+    const char *tk=getenv("ENUM_Q_TRACE");
+    if(tk && tk[0]) trace_k = atoi(tk);
   }
   start_time=time(NULL);
   logL = log((double)L);
@@ -218,10 +236,19 @@ int main(int argc,char**argv){
     double s=0.0;
     for(int j=1;j<=t;j++) s += (double)j * log((double)j);
     herm_const = s - (double)m_pairs * log((double)t * (t - 1));
+    // Exact Schur (1918) max of log prod_{i<j}(y_i - y_j)^2 on [0, 4]
+    double ls = (double)t * (t - 1) * log(2.0);
+    for(int k=2;k<=t;k++){
+      ls += (double)k * log((double)k)
+          + (k > 2 ? (double)(k - 2) * log((double)(k - 2)) : 0.0)
+          - (double)(2*k - 3) * log((double)(2*k - 3));
+    }
+    schur04_log = ls;
   }
   for(int i=0;i<64;i++){
     binom_[i][0]=binom_[i][i]=1;
     ibinom_[i][0]=ibinom_[i][i]=1;
+    pow2_[i] = pow(2.0, i);
     for(int j=1;j<i;j++){
       binom_[i][j]=binom_[i-1][j-1]+binom_[i-1][j];
       ibinom_[i][j]=ibinom_[i-1][j-1]+ibinom_[i-1][j];
@@ -229,19 +256,26 @@ int main(int argc,char**argv){
   }
   ipow4_[0]=1; ipow2_[0]=1;
   for(int i=1;i<60;i++){ ipow4_[i]=ipow4_[i-1]*4; ipow2_[i]=ipow2_[i-1]*2; }
-  E_[0]=L; EW_[0]=L;
+  E_[0]=L; EW_[0]=L; AU_[0]=L;
 
-  for(long long E1=elo[1]; (double)E1/L < ceiling-1e-12 && (!ehi[1]||E1<=ehi[1]); E1++){
+  // Elementary AM-GM lower bound on E1: sum y_j >= t * (q_floor / L)^(1/t)
+  double q_floor_main = (mode==MODE_B0) ? 2.0 : 1.0;
+  long long e1_amgm = (long long)ceil((double)t * L * pow(q_floor_main / L, 1.0 / t) - 1e-9);
+  if(e1_amgm < 1) e1_amgm = 1;
+  long long e1_start = (elo[1] > e1_amgm) ? elo[1] : e1_amgm;
+
+  for(long long E1=e1_start; (double)E1/L < ceiling-1e-12 && (!ehi[1]||E1<=ehi[1]); E1++){
     double S=(double)E1/L;
     if(S>=4.0*t) break;
     E_[1]=E1;
     EW_[1]=(__int128)4*t*L - (__int128)E1;
-    if(EW_[1] < 1) continue;
+    AU_[1]=(__int128)E1 - (__int128)2*t*L; // a_1(u) = -T = e_1(y) - 2t
+    if(EW_[1] < e1_amgm) continue;
     if(mode!=MODE_RAW){
       int is_A = (mode==MODE_A0 || mode==MODE_A1 || mode==MODE_A1B0);
       int delta = (mode==MODE_A1 || mode==MODE_B1 || mode==MODE_A1B0) ? 1 : 0;
       long long a1 = 2LL*t*L - E1 + (delta ? L : 0);
-      cur_F0 = 2.0*(double)a1/((double)L*L) - (is_A ? 6.0 : 4.0)/L - 1.0;
+      cur_F0 = 2.0*(double)a1/((double)L*L) - (is_A ? 2.0*(trace_k+1) : 2.0*trace_k)/L - 1.0;
       if(cur_F0 <= 0.0) continue;
     }
     double g[2]={(double)t,-S}; double roots[1]={S/t};

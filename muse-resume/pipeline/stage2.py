@@ -18,7 +18,7 @@ Otherwise fall through to exact sympy factored filter (incl. Phi_3
 integrality).  Pre-filter therefore never rejects a true survivor
 up to the stated margin, which is >> float log/exp error (~1e-12).
 """
-import hashlib, json, os, re, shutil, subprocess, time
+import hashlib, json, math, os, re, shutil, subprocess, time
 from fractions import Fraction
 from math import comb, exp, gcd, log
 import mpmath as mp
@@ -396,13 +396,17 @@ def load_or_init_split(case, t, delta, L):
             pass
     ceil = ceiling(case, t, delta, L)
     e1max = _emax(t, L, ceil, 1) - 1  # E1/L < ceiling strictly
+    # Elementary AM-GM lower bound: sum y_j >= t * (q_floor / L)^(1/t)
+    # Note: for A1 (shared A1/B0 cache), use q_floor = 1 so cache stays valid for A1.
+    q_floor = 2.0 if (case == 'B' and delta == 0) else 1.0
+    e1min = max(1, int(math.ceil(t * L * ((q_floor / L) ** (1.0 / t)) - 1e-9)))
     # Pre-split E2 into ~8 chunks as well: timeout waste is sub_timeout
     # per split, so starting finer keeps waste << task time on heavy
     # tasks; empty chunks exit in milliseconds.
     e2max = _emax(t, L, ceil, 2)
     width = max(16, e2max // 8)
     queue = [[[e1, e1], [lo, min(lo + width - 1, e2max)], [1, None]]
-             for e1 in range(e1max, 0, -1)
+             for e1 in range(e1max, e1min - 1, -1)
              for lo in range(1, e2max + 1, width)]
     state = {'case': case, 't': t, 'delta': delta, 'L': L,
              'queue': queue, 'subtasks_done': 0, 'splits': 0,

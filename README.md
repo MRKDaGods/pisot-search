@@ -7,18 +7,20 @@ Research repository for the negative-trace Pisot polynomial minimality project (
 - `docs/`
   - `Pisot-family-conjecture.md` — original research handoff and prime-recurrence conjecture.
   - `muse-handoff.md` — mathematical breakthroughs, certified bounds, and upgraded half-dimension pipeline handoff for MUSE.
-- `analysis/` — Python analysis, certification, and benchmarking scripts:
+- `analysis/` — Python analysis, certification, benchmarking, and verification scripts:
   - `subagent1_cap_lp.py` (+ `subagent1_diag.py`, `subagent1_pool_search.py`, `subagent1_test_caps.py`) — 39-polynomial Smyth LP with strict-convexity certification and mod-2 resultant theorem ($L \le 14$ for $c_0=+1$, $L \le 15$ for $c_0=-1$ at $d \le 37$).
   - `subagent2_lowL_hunt.py` — ground-up $L = 2, 3, 4$ enumeration, exact $\max \gamma(Q)$ tables, and Dirichlet + Babai LLL simplex sweeps.
   - `subagent3_nonunit.py` (+ `test_construct.py`) — non-unit ($|c_0| \ge 2$) Herglotz/anti-Salem structure and bounds.
   - `hunt_nonmonic.py` — fast Sturm-sequence scan of non-monic unit-circle polynomials.
   - `audit_muse.py` — audit of MUSE's ledgers (`old_racer`, `race_new`, `pipeline`) and `stage2.py` `whole_lb()` verification.
   - `bench_intree_lb.py` & `bench_fulltree.py` — benchmarks for the ledger-compatible in-tree Schur–Hermite `whole_lb` + $w = 4-y$ pruning in `enum_q.c` (8x–77x speedup).
+  - `test_patches.py` — offline verification suite covering `enum_u2.c`, `enum_q.c` (Schur $[0,4]$, AM-GM $E_1$, $w=4-y$, $u=2-y$ tail bounds, `whole_lb`, `ENUM_Q_TRACE`), `factor_branch.py` (50k-point grid & disjoint partition completeness), driver syntax/hooks, and merged `old_racer/ledger.jsonl` integrity.
 - `muse-resume/` — full extracted MUSE resume bundle (`old_racer/`, `race_new/`, `pipeline/`, `derivative_sieve/`, `optimization/`, `optimization2/`, `handoff_verify/`, `handoff_verify2/`, `inputs/`, `AI_HANDOFF.md`, `README_RESUME.md`).
+  - `pipeline/factor_branch.py` — disjoint factor-branching driver over $\{h_3, h_5, h_7, h_{21}, h_{22}\}$ with a 3-member Pareto strictly-convex certified unconditional Smyth lower bound ($\lambda \approx 1.706$) for high-$t$ ($t \ge 10$) tasks.
 
 > **Note on large ledgers:** `muse-resume/old_racer/ledger.jsonl` (~35 MB) and `muse-resume/race_new/ledger.jsonl` (~75 MB) are stored in this folder on disk and excluded from Git history via `.gitignore` (so the repo stays lightweight and pushable). The smaller `muse-resume/pipeline/stage2_results.jsonl` (~95 KB) and split checkpoints are tracked directly in Git.
 
-## Rebuilding C Enumerators on Linux (after v0.1 optimizations)
+## Rebuilding & Running on Linux / EPYC (v0.2)
 
 Before resuming on Linux / EPYC, recompile the three updated C enumerators:
 
@@ -28,3 +30,32 @@ cd ../old_racer && gcc -O3 -march=native -o enum_r2 enum_r2.c -lm && gcc -O3 -ma
 ```
 
 All existing ledger completions (`stage2_results.jsonl`, `stage2_checkpoint/split_*.json`, and the merged `old_racer/ledger.jsonl` containing 14,706 `(18,33,0)` + 60,218 `(19,35,0)` completed tasks) remain 100% valid and resume automatically.
+
+### Recommended Launch Commands
+
+- **Half-dimension unit pipeline (multi-core):**
+  ```bash
+  cd muse-resume/pipeline
+  python3 worker.py --t-max 17 --caps-mode certified --workers 8 --window 8 --sub-timeout 120
+  ```
+  (Use `--caps-mode weaker` for the conservative cap table; scale `--workers` and `--window` to match your available EPYC cores.)
+
+- **Factor-branching for high-$t$ ($t \ge 10$) tasks:**
+  ```bash
+  cd muse-resume/pipeline
+  python3 factor_branch.py --verify-aux
+  python3 factor_branch.py --plan A 12 1 12
+  python3 factor_branch.py --run B 9 1 4 --timeout 300
+  ```
+
+- **Full padded brute-force racer (`m=19` only, skipping redundant `m=18`):**
+  ```bash
+  cd muse-resume/old_racer
+  LEDGER_WORKERS=8 python3 ledger_driver.py --only-m19-a
+  ```
+  (Use `--m19-first` to run `(19,35,0)` first and stop early with `EARLY_PROOF_COMPLETE` if it finishes with 0 candidates.)
+
+### Trace −1 Benchmark Controls ($D(1) = 16$)
+
+- **`enum_r2` / `enum_u2` (already fully general):** run `(m=8, S=14, req=0)` (`T=2`) for trace $-1, d \le 15$ (known exact count: 227 $a$-candidates) or `m=8, S=13/15/16` (known counts: `10, 227, 2792, 25338`).
+- **`enum_q` (now general via `ENUM_Q_TRACE`):** set `ENUM_Q_TRACE=1` alongside `ENUM_Q_MODE=A1` (default `ENUM_Q_TRACE=2`) to benchmark in-tree `whole_lb` + Schur $[0,4]$ + $w/u$ prunes against the trace $-1$ case ($D(1) = 16$, unique $L=1$ witness $A = [2][3][5][7]$ at $t=6$).

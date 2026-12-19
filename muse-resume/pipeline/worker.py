@@ -18,7 +18,7 @@ L caps modes (--caps-mode):
   large   CONDITIONAL legacy: L<=16 A / L<=19 B (unverified)
 --assume-large-L-caps kept as alias for --caps-mode large.
 """
-import argparse, json, os, time
+import argparse, concurrent.futures, json, os, time
 from stage1 import A_poly, write_progress
 from stage2 import (run_case, amgm_filter, ceiling, degree_d,
                     cleanup_qcache, process_one_subtask, split_result,
@@ -41,6 +41,10 @@ def main():
     ap.add_argument('--window', type=int, default=4,
                     help='tasks interleaved round-robin, one subtask '
                          'each per cycle (no head-of-line blocking)')
+    ap.add_argument('--workers', type=int,
+                    default=int(os.environ.get('PIPELINE_WORKERS', '1')),
+                    help='parallel worker threads running distinct active '
+                         'subtasks concurrently (default 1 or PIPELINE_WORKERS)')
     ap.add_argument('--max-subtasks', type=int, default=0,
                     help='stop after N subtasks (0=run to completion; '
                          'for bounded tests)')
@@ -91,67 +95,88 @@ def main():
                     key = (case, t, delta, L)
                     if key not in done:
                         pending.append(key)
+    workers = max(1, args.workers)
+    window = max(args.window, workers)
     print(f'pending_tasks={len(pending)} done={tasks_done} '
-          f'window={args.window} sub_timeout={args.sub_timeout}',
+          f'window={window} workers={workers} sub_timeout={args.sub_timeout}',
           flush=True)
     subtasks_run = 0
     active = []
-    while pending or active:
-        while pending and len(active) < args.window:
-            # B-delta0 shares Q enumeration with A-delta1 (same t,L):
-            # don't activate it until its twin completes (qcache hit),
-            # else both enumerate the same Q set concurrently.
-            nxt = None
-            for i, k in enumerate(pending):
-                twin = ('A', k[1], 1, k[3])
-                if k[0] == 'B' and k[2] == 0 and \
-                        (twin in active or twin in pending):
-                    continue
-                nxt = pending.pop(i); break
-            if nxt is None:
-                break
-            active.append(nxt)
-        for key in list(active):
-            case, t, delta, L = key
-            write_progress(f'stage2_{case}_t{t}_delta{delta}_L{L}',
+
+    def _run_one(key):
+        case, t, delta, L = key
+        try:
+            status, state = process_one_subtask(
+                case, t, delta, L, sub_timeout=args.sub_timeout)
+            return key, status, state, None
+        except EnumTimeout as e:
+            return key, 'enum_timeout', load_or_init_split(case, t, delta, L), e
+        except Exception as e:
+            return key, 'error', None, e
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+        while pending or active:
+            while pending and len(active) < window:
+                # B-delta0 shares Q enumeration with A-delta1 (same t,L):
+                # don't activate it until its twin completes (qcache hit),
+                # else both enumerate the same Q set concurrently.
+                nxt = None
+                for i, k in enumerate(pending):
+                    twin = ('A', k[1], 1, k[3])
+                    if k[0] == 'B' and k[2] == 0 and \
+                            (twin in active or twin in pending):
+                        continue
+                    nxt = pending.pop(i); break
+                if nxt is None:
+                    break
+                active.append(nxt)
+            batch = list(active)
+            write_progress(f'stage2_parallel_{len(batch)}',
                            time.time() - t0, tasks_done, 0,
                            total_candidates,
-                           f'running_task={key} active={active}\n')
-            try:
-                status, state = process_one_subtask(
-                    case, t, delta, L, sub_timeout=args.sub_timeout)
-            except EnumTimeout as e:
-                # Belt-and-braces: process_one_subtask handles timeouts
-                # internally; never let one task kill the worker.
-                print(key, 'EnumTimeout (recorded pending):', e,
-                      flush=True)
-                status, state = 'split', load_or_init_split(case, t, delta, L)
-            except Exception as e:  # keep other tasks moving
-                print(key, 'ERROR (task left pending, continuing):',
-                      repr(e), flush=True)
-                active.remove(key)
-                pending.append(key)  # retry after other tasks
-                continue
-            subtasks_run += 1
-            print(key, status,
-                  f"queue={len(state['queue'])} "
-                  f"subtasks_done={state['subtasks_done']} "
-                  f"splits={state['splits']} Q={state['Q_count']} "
-                  f"surv={len(state['survivors'])}", flush=True)
-            if status in ('complete', 'cache_complete'):
-                r = split_result(state)
-                total_candidates += len(r['survivors'])
-                with open(RESULTS, 'a') as f:
-                    f.write(json.dumps(r) + '\n'); f.flush()
-                    os.fsync(f.fileno())
-                tasks_done += 1
-                active.remove(key)
-                cleanup_split(case, t, delta, L)
-                if not (case == 'A' and delta == 1):
-                    cleanup_qcache(t, L, ceiling(case, t, delta, L))
-                print(key, 'COMPLETE Q', r['Q_count'], 'surv',
-                      len(r['survivors']), r['stderr'], flush=True)
-            if args.max_subtasks and subtasks_run >= args.max_subtasks:
+                           f'workers={workers} active={batch}\n')
+            if workers == 1:
+                results_iter = (_run_one(k) for k in batch)
+            else:
+                futs = [ex.submit(_run_one, k) for k in batch]
+                results_iter = (f.result() for f in concurrent.futures.as_completed(futs))
+            stop_after_batch = False
+            for key, status, state, err in results_iter:
+                case, t, delta, L = key
+                if status == 'error':
+                    print(key, 'ERROR (task left pending, continuing):',
+                          repr(err), flush=True)
+                    active.remove(key)
+                    pending.append(key)
+                    continue
+                if status == 'enum_timeout':
+                    print(key, 'EnumTimeout (recorded pending):', err,
+                          flush=True)
+                    status = 'split'
+                subtasks_run += 1
+                print(key, status,
+                      f"queue={len(state['queue'])} "
+                      f"subtasks_done={state['subtasks_done']} "
+                      f"splits={state['splits']} Q={state['Q_count']} "
+                      f"surv={len(state['survivors'])}", flush=True)
+                if status in ('complete', 'cache_complete'):
+                    r = split_result(state)
+                    total_candidates += len(r['survivors'])
+                    with open(RESULTS, 'a') as f:
+                        f.write(json.dumps(r) + '\n'); f.flush()
+                        os.fsync(f.fileno())
+                    tasks_done += 1
+                    active.remove(key)
+                    cleanup_split(case, t, delta, L)
+                    if not (case == 'A' and delta == 1):
+                        cleanup_qcache(t, L, ceiling(case, t, delta, L))
+                    print(key, 'COMPLETE Q', r['Q_count'], 'surv',
+                          len(r['survivors']), r['stderr'], flush=True)
+                if args.max_subtasks and subtasks_run >= args.max_subtasks:
+                    stop_after_batch = True
+                    if workers == 1:
+                        break
+            if stop_after_batch:
                 write_progress('pipeline_paused_max_subtasks',
                                time.time() - t0, tasks_done, 0,
                                total_candidates,
