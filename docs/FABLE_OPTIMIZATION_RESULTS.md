@@ -255,3 +255,21 @@ the natural next question for a uniform-in-$k$ argument. Both witnesses satisfy 
 
 Existing split checkpoints stay valid: prefix specs are unchanged and v0.4 emits a subset of the v0.3 Q
 lines that still contains every Stage-2 survivor, for both members of a shared `A1B0` cache.
+
+## 8. Production runs with v0.4
+
+Run on a 12-thread desktop (Windows, MinGW gcc 13.2) through the unchanged `worker.py`
+(`--caps-mode certified --workers 10 --window 12 --sub-timeout 120`), then
+`cluster/generate_certificates.py --only trace2`. `bench_trace1.py` was re-run first against the
+upstream `stage2.py` fast filter: 420/420.
+
+### $t=10$ ($d=22..24$): complete
+
+- 33/33 tasks. The 29 that were open (8 resumed from v0.3 split checkpoints, 21 from scratch) took
+  1,162 s wall.
+- 220 AM-GM survivors: 2 (`B10 d1 L2`), 103 (`B10 d1 L3`), 113 (`B10 d1 L4`), 2 (`B10 d1 L5`). All
+  certified empty by `stage1_lll.py` (0.26 s each on average). No trace $-2$ Pisot unit with $d\le24$.
+- Node counts of tasks run entirely with v0.4: `B10 d1 L4` 112.1M, `B10 d1 L6` 258.6M, `B10 d1 L7` 130.7M,
+  `A10 d1 L7` 80.6M, `A10 d1 L8` 27.1M, `B10 d1 L8` 25.5M, `A10 d0 L6` 18.7M, `A10 d0 L5` 16.2M.
+  Ledger rows of resumed tasks mix v0.3 and v0.4 nodes and CPU time.
+- Leaf count is now close to the survivor count: `B10 d1 L4` emitted 116 Q for 113 survivors.

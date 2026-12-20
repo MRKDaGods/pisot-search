@@ -218,6 +218,34 @@ def build_trace1_certificate(workers):
     return cert
 
 
+def _coverage_caveat(coverage_by_t):
+    """One-sentence coverage summary computed from the ledger (no hard-coded counts)."""
+    def rng(ts):
+        return f't = {ts[0]}' if len(ts) == 1 else f't = {ts[0]}..{ts[-1]}'
+    full, partial, none = [], [], []
+    for t in sorted(int(k) for k in coverage_by_t):
+        c = coverage_by_t[str(t)]
+        if c['expected_tasks'] == 0:
+            continue
+        if c['completed_tasks'] == c['expected_tasks']:
+            full.append(t)
+        elif c['completed_tasks'] or c['in_progress_tasks']:
+            partial.append(t)
+        else:
+            none.append(t)
+    parts = []
+    if full:
+        n = sum(coverage_by_t[str(t)]['completed_tasks'] for t in full)
+        parts.append(f'{rng(full)} is 100% complete ({n}/{n} tasks)')
+    for t in partial:
+        c = coverage_by_t[str(t)]
+        parts.append(f"t = {t} is {c['completed_tasks']}/{c['expected_tasks']} complete "
+                     f"(+{c['in_progress_tasks']} in progress)")
+    if none:
+        parts.append(f'{rng(none)} not started')
+    return 'Incomplete search: ' + ', '.join(parts) + '.'
+
+
 def build_trace2_partial_certificate(workers):
     t0 = time.time()
     res_path = os.path.join(PIPE_DIR, 'stage2_results.jsonl')
@@ -313,7 +341,7 @@ def build_trace2_partial_certificate(workers):
             'L_caps_mode': 'certified (conditional on analysis/subagent1_cap_lp.py strict-convexity Smyth LP + mod-2 resultant bounds)',
             'status': 'PARTIAL / INCOMPLETE',
             'caveats': [
-                'Incomplete search: t <= 9 is 100% complete (187/187 tasks: 161 for t<=8 + 26 for t=9), t = 10 is 4/33 complete (+8 in progress), t = 11..17 not started.',
+                _coverage_caveat(coverage_by_t),
                 'Covers units (|c0| = 1) only; non-units (|c0| >= 2) are a separate branch (branch_b.py / analysis/subagent3_nonunit.py).',
                 'L-caps are conditional on independent verification of analysis/subagent1_cap_lp.py.',
                 'Stage-2 enum_q.c uses IEEE-754 double arithmetic with conservative margins (exploration-grade, not ball-arithmetic certified).',
