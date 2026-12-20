@@ -89,6 +89,14 @@ int tz_ok_[64];   // Levinson recursion numerically healthy up to level n
 double vb_tail_[2][2][64]; // [delta][is_A][n] : sum_{j>=n} max_alpha g_j  (incl. j=2t-1 endpoint term)
 double vb_base_=0.0;       // 2t log 2t
 long long vb_prunes=0, vb_infeasible=0, ck_prunes=0, ck_range_cut=0;
+int astra_on=-1, astra_budget=32, astra_min_n=2;
+double astra_min_ratio=0.85;
+double cur_q0_lb_term=1.0, cur_q4_lb_term=1.0;
+long long astra_calls=0, astra_prunes=0, astra_budget_hits=0;
+#define ASTRA_NS 5
+static const double astra_s_vals[ASTRA_NS] = {1.08, 1.32, 1.90, 3.30, 7.50};
+double astra_base_[ASTRA_NS][64];   // log(R) - E_K(rho)
+double astra_coeff_[ASTRA_NS][64];  // (-1)^(r-1) * rho^r / (r * t)
 int ck_nb=0;                      // bank size
 double ck_kap_T_[64][CKB] __attribute__((aligned(64))); // transposed kappa_k^{(M)} for stride-1 SIMD
 // A "variant" is a vector of fixed point charges q_w >= 0 on the unit circle (closed under
@@ -252,6 +260,222 @@ static inline double vb_toep_mode_lb(int n, double Q0_max, double Q4_max, double
   double lbA = vb_whole_lb(1,1, fmin(vb_ck_logD(1,1,ck1,ck0,Q0_max,Q4_max), vb_toep_logD(n,1,1,Q0_max,Q4_max)), Q0_max,Q4_max);
   double lbB = vb_whole_lb(0,0, fmin(vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max), vb_toep_logD(n,0,0,Q0_max,Q4_max)), Q0_max,Q4_max);
   return fmin(lbA, lbB);
+}
+
+// Lazy per-m Fourier-minorant bound computation (only evaluated when DFS actually reaches level m!)
+typedef struct {
+  int max_m, n_cur;
+  double D[64];       // D[1..max_m+2]
+  double g[64];       // g[0..max_m+1]
+  double mut[64];     // shifted moments mu_tilde[0..max_m]
+  double mlo[64], mhi[64];
+  int m_ready[64];
+  double c_d[64];
+  double w_m1, w_p1, M_tilde, M_hi, half_A, A_lo, pad, eps, eps_psd;
+  double phi[64][64], beta[64];
+  int psd_ok[64];
+  int budget;
+} astra_ctx_t;
+
+static inline int astra_compute_m_bounds(astra_ctx_t *ctx, int m){
+  if(ctx->m_ready[m]) return (ctx->mlo[m] <= ctx->mhi[m]);
+  ctx->m_ready[m] = 1;
+  double M_hi = ctx->M_hi, half_A = ctx->half_A;
+  double lo_t = -M_hi, hi_t = M_hi;
+  int K = ctx->n_cur / m;
+  // Choose only useful s indices for this K (skip tiny s when K=1 where tail E_1(rho) is huge!)
+  int si_start = (K == 1) ? 3 : ((K == 2) ? 1 : 0);
+  for(int si = si_start; si < ASTRA_NS; si++){
+    double se = 0.0, so = 0.0;
+    for(int r = 1; r <= K; r++){
+      double term = astra_coeff_[si][r] * ctx->c_d[r * m];
+      if(r & 1) so += term; else se += term;
+    }
+    double base_s = astra_base_[si][K];
+    double sM = astra_s_vals[si] * M_hi;
+    double lb_p = half_A * exp(base_s + se + so) - sM;
+    double lb_m = half_A * exp(base_s + se - so) - sM;
+    if(lb_p > lo_t) lo_t = lb_p;
+    if(-lb_m < hi_t) hi_t = -lb_m;
+  }
+  if(m == 1){
+    double lb_p = half_A * cur_q0_lb_term - M_hi;
+    double lb_m = half_A * cur_q4_lb_term - M_hi;
+    if(lb_p > lo_t) lo_t = lb_p;
+    if(-lb_m < hi_t) hi_t = -lb_m;
+  }
+  if(ctx->eps < 0.03){
+    double u = ctx->c_d[m] / (2.0 * t);
+    if(u < -1.0) u = -1.0; else if(u > 1.0) u = 1.0;
+    double s_opt = 1.0 + sqrt(fmax(1e-12, (1.0 - ctx->eps) * (1.0 - u*u) / (2.0 * ctx->eps)));
+    if(s_opt > 7.5){
+      double lp = 0.5*(1.0 + u)*log(s_opt + 1.0) + 0.5*(1.0 - u)*log(s_opt - 1.0);
+      double lm = 0.5*(1.0 - u)*log(s_opt + 1.0) + 0.5*(1.0 + u)*log(s_opt - 1.0);
+      double lb_p = ctx->A_lo * exp(lp) - s_opt * M_hi;
+      double lb_m = ctx->A_lo * exp(lm) - s_opt * M_hi;
+      if(lb_p > lo_t) lo_t = lb_p;
+      if(-lb_m < hi_t) hi_t = -lb_m;
+    }
+  }
+  double w_off = ((m & 1) ? -ctx->w_m1 : ctx->w_m1) + ctx->w_p1;
+  ctx->mlo[m] = lo_t - ctx->pad + w_off;
+  ctx->mhi[m] = hi_t + ctx->pad + w_off;
+  return (ctx->mlo[m] <= ctx->mhi[m]);
+}
+
+// Returns 1 if feasible (found valid path or hit budget), 0 if proven 0 valid paths exist.
+static int astra_dfs(astra_ctx_t *ctx, int m){
+  if(m > ctx->max_m) return 1;
+  if(ctx->budget <= 0){ astra_budget_hits++; return 1; }
+  ctx->budget--;
+
+  if(!astra_compute_m_bounds(ctx, m)) return 0;
+  double lo = ctx->mlo[m], hi = ctx->mhi[m];
+  double w_off = ((m & 1) ? -ctx->w_m1 : ctx->w_m1) + ctx->w_p1;
+  double pred = 0.0;
+  int k = m - 1;
+  if(ctx->psd_ok[k]){
+    for(int i=0; i<k; i++) pred += ctx->phi[k][i] * ctx->mut[i+1];
+    double rad = ctx->beta[k] + ctx->eps_psd;
+    double psd_lo = (-pred - rad) + w_off;
+    double psd_hi = (-pred + rad) + w_off;
+    if(psd_lo > lo) lo = psd_lo;
+    if(psd_hi < hi) hi = psd_hi;
+    if(lo > hi) return 0;
+  }
+
+  double base = 0.0;
+  for(int i=0; i<=m; i++) base += ctx->g[i] * ctx->D[m + 2 - i];
+  if(fabs(base) > 1e10) return 1;
+  double shift = (m == 1) ? (1.0 / (double)L) : 0.0;
+  double cf_lo = base - (double)L * (hi + shift);
+  double cf_hi = base - (double)L * (lo + shift);
+  long long c_lo = (long long)ceil(cf_lo - 1e-5);
+  long long c_hi = (long long)floor(cf_hi + 1e-5);
+  if(c_lo > c_hi) return 0;
+
+  long long c_mid = (c_lo + c_hi) / 2;
+  long long span = c_hi - c_lo;
+  for(long long step = 0; step <= span; step++){
+    long long c;
+    if(step == 0) c = c_mid;
+    else {
+      long long dlt = (step + 1) / 2;
+      c = (step & 1) ? (c_mid + dlt) : (c_mid - dlt);
+      if(c < c_lo || c > c_hi){
+        c = (step & 1) ? (c_mid - dlt) : (c_mid + dlt);
+        if(c < c_lo || c > c_hi) continue;
+      }
+    }
+    double gm1 = (base - (double)c) / (double)L;
+    double mu_m = gm1 - shift;
+    double mut_m = mu_m - w_off;
+    ctx->g[m + 1] = gm1;
+    ctx->mut[m] = mut_m;
+
+    if(ctx->psd_ok[k]){
+      double num = pred + mut_m;
+      double al = num / ctx->beta[k];
+      double om = 1.0 - al * al;
+      if(om < -1e-5) continue;
+      if(om > 1e-5 && ctx->beta[k] * om > ctx->eps_psd){
+        ctx->phi[m][0] = 0.0;
+        for(int i=0; i<=k; i++) ctx->phi[m][i+1] = ctx->phi[k][i];
+        for(int i=0; i<=k; i++) ctx->phi[m][i] -= al * ctx->phi[k][k-i];
+        ctx->beta[m] = ctx->beta[k] * om;
+        ctx->psd_ok[m] = 1;
+      } else {
+        ctx->psd_ok[m] = 0;
+      }
+    } else {
+      ctx->psd_ok[m] = 0;
+    }
+
+    if(astra_dfs(ctx, m + 1)) return 1;
+    if(ctx->budget <= 0) return 1;
+  }
+  return 0;
+}
+
+static int astra_branch_feasible(int n, int is_A, int delta, double logD, double Q0_max, double Q4_max){
+  int max_m = n - 1;
+  if(max_m < 1) return 1;
+  double a1 = (double)(2LL*t*L - E_[1] + (delta ? L : 0));
+  double F0 = 2.0 * a1 / ((double)L * (double)L) - 2.0 * (double)(trace_k + is_A) / (double)L - 1.0;
+  if(F0 <= 0.0) return 0;
+
+  double w_m1 = delta ? (1.0 / ((is_A ? 2.0 : 1.0) * Q0_max)) : 0.0;
+  double w_p1 = is_A  ? (1.0 / ((delta ? 2.0 : 1.0) * Q4_max)) : 0.0;
+  double M_tilde = F0 - w_m1 - w_p1;
+  if(M_tilde <= 0.0) return 0;
+
+  int d = 2*t + delta + (is_A ? 3 : 2);
+  double A_pair = (2.0 * t) * exp((-(double)(d + 2*t) * logL - logD) / (2.0 * t));
+  double M_hi = M_tilde * (1.0 + 1e-6);
+  double A_lo = A_pair  * (1.0 - 1e-6);
+  if(A_lo > M_hi) return 0;
+  if(A_lo < astra_min_ratio * M_hi) return 1;
+
+  astra_ctx_t ctx;
+  ctx.max_m = max_m; ctx.n_cur = n;
+  ctx.w_m1 = w_m1; ctx.w_p1 = w_p1;
+  ctx.M_tilde = M_tilde; ctx.M_hi = M_hi;
+  ctx.A_lo = A_lo; ctx.half_A = 0.5 * A_lo;
+  ctx.pad = 1e-5 * (1.0 + F0);
+  ctx.eps = (M_hi - A_lo) / M_hi;
+  ctx.eps_psd = 1e-5 * (1.0 + M_tilde);
+  ctx.budget = astra_budget;
+
+  for(int j=1; j<=n; j++){ ctx.c_d[j] = (double)vb_c_[j]; ctx.m_ready[j] = 0; }
+
+  double Ap[64];
+  for(int j=0; j<=n; j++){
+    Ap[j] = (double)AZ_[j] + ((delta && j >= 1) ? (double)AZ_[j-1] : 0.0);
+  }
+  for(int j=0; j<=n; j++){
+    double Hj = is_A ? (((j >= 1) ? Ap[j-1] : 0.0) - Ap[j]) : (-Ap[j]);
+    ctx.D[j + 1] = Hj;
+  }
+
+  ctx.g[0] = -1.0 / (double)L;
+  ctx.g[1] = 0.5 * (F0 + 1.0);
+  ctx.mut[0] = M_tilde;
+  ctx.phi[0][0] = 1.0;
+  ctx.beta[0] = M_tilde;
+  ctx.psd_ok[0] = (M_tilde > ctx.eps_psd);
+
+  return astra_dfs(&ctx, 1);
+}
+
+static inline int astra_mode_prune(int n, double Q0_max, double Q4_max, double ck0, double ck1){
+  astra_calls++;
+  if(mode==MODE_A0){
+    double lD = vb_ck_logD(1,0,ck1,ck0,Q0_max,Q4_max);
+    if(tz_ok_[n]) lD = fmin(lD, vb_toep_logD(n,1,0,Q0_max,Q4_max));
+    return !astra_branch_feasible(n, 1, 0, lD, Q0_max, Q4_max);
+  }
+  if(mode==MODE_A1){
+    double lD = vb_ck_logD(1,1,ck1,ck0,Q0_max,Q4_max);
+    if(tz_ok_[n]) lD = fmin(lD, vb_toep_logD(n,1,1,Q0_max,Q4_max));
+    return !astra_branch_feasible(n, 1, 1, lD, Q0_max, Q4_max);
+  }
+  if(mode==MODE_B0){
+    double lD = vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max);
+    if(tz_ok_[n]) lD = fmin(lD, vb_toep_logD(n,0,0,Q0_max,Q4_max));
+    return !astra_branch_feasible(n, 0, 0, lD, Q0_max, Q4_max);
+  }
+  if(mode==MODE_B1){
+    double lD = vb_ck_logD(0,1,ck1,ck0,Q0_max,Q4_max);
+    if(tz_ok_[n]) lD = fmin(lD, vb_toep_logD(n,0,1,Q0_max,Q4_max));
+    return !astra_branch_feasible(n, 0, 1, lD, Q0_max, Q4_max);
+  }
+  // MODE_A1B0: prune only if BOTH A1 and B0 are infeasible
+  double lDA = vb_ck_logD(1,1,ck1,ck0,Q0_max,Q4_max);
+  if(tz_ok_[n]) lDA = fmin(lDA, vb_toep_logD(n,1,1,Q0_max,Q4_max));
+  if(astra_branch_feasible(n, 1, 1, lDA, Q0_max, Q4_max)) return 0;
+  double lDB = vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max);
+  if(tz_ok_[n]) lDB = fmin(lDB, vb_toep_logD(n,0,0,Q0_max,Q4_max));
+  return !astra_branch_feasible(n, 0, 0, lDB, Q0_max, Q4_max);
 }
 
 // Necessary interval for c_n from the energy-LP bank.  A constraint (v, req) reads
@@ -598,6 +822,9 @@ void rec(int k,double *g,double *roots){
             double lb_tp = vb_toep_mode_lb(n, Q0_max, Q4_max, ck0, ck1);
             if(lb_tp > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
           }
+          if(astra_on && n >= astra_min_n && n < t){
+            if(astra_mode_prune(n, Q0_max, Q4_max, ck0, ck1)){ astra_prunes++; continue; }
+          }
         }
       } else { vb_ok_[n] = 0; tz_ok_[n] = 0; }
 
@@ -723,6 +950,15 @@ int main(int argc,char**argv){
     if(vb && vb[0]=='0') vb_on = 0;
     const char *lfe=getenv("ENUM_Q_LEAF_FACTORED");
     if(lfe && lfe[0]=='0') lf_on = 0;
+    const char *ae=getenv("ENUM_Q_ASTRA");
+    if(ae && ae[0]) astra_on = atoi(ae);
+    if(astra_on < 0) astra_on = (L >= 7) ? 1 : 0;
+    const char *ab=getenv("ENUM_Q_ASTRA_BUDGET");
+    if(ab && ab[0]) astra_budget = atoi(ab);
+    const char *am=getenv("ENUM_Q_ASTRA_MIN_N");
+    if(am && am[0]) astra_min_n = atoi(am);
+    const char *ar=getenv("ENUM_Q_ASTRA_RATIO");
+    if(ar && ar[0]) astra_min_ratio = atof(ar);
     // S-mode: ENUM_Q_F = coprime set (cyclotomic indices m >= 3, comma separated),
     //         ENUM_Q_S = fixed factors (subset of F; may be empty).  Requires A0/A1/B0/B1.
     const char *fs=getenv("ENUM_Q_F"), *ss=getenv("ENUM_Q_S");
@@ -785,6 +1021,23 @@ int main(int argc,char**argv){
       if(!okh) continue;
       lf_m_[lf_n]=m; lf_deg_[lf_n]=dh; for(int j=0;j<dh;j++) lf_yw_[lf_n][j]=ys[j];
       lf_n++;
+    }
+  }
+  // Precompute Astra Fourier-minorant table for log(2s + 2b cos(m*theta))
+  for(int si=0; si<ASTRA_NS; si++){
+    long double s = astra_s_vals[si];
+    long double rho = s - sqrtl(s*s - 1.0L);
+    long double logR = -logl(rho);
+    long double full_neglog = -logl(1.0L - rho);
+    long double part = 0.0L, rp = 1.0L;
+    astra_base_[si][0] = (double)(logR - 2.0L * full_neglog);
+    for(int r=1; r<64; r++){
+      rp *= rho;
+      part += rp / (long double)r;
+      long double tail = full_neglog - part;
+      if(tail < 0.0L) tail = 0.0L;
+      astra_base_[si][r] = (double)(logR - 2.0L * tail);
+      astra_coeff_[si][r] = (double)(((r & 1) ? 1.0L : -1.0L) * rp / ((long double)r * (long double)t));
     }
   }
   // v0.4 tables: Verblunsky tails + Cohn-Kumar energy-LP bank
@@ -992,6 +1245,8 @@ int main(int argc,char**argv){
       long long e1_min_f0 = (long long)ceil((double)t * L * pow(cur_q0_floor / L, 1.0 / t) - 1e-9);
       long long ew1_min_f0 = (long long)ceil((double)t * L * pow(cur_q4_floor / L, 1.0 / t) - 1e-9);
       if(E1 < e1_min_f0 || EW_[1] < ew1_min_f0) continue;
+      cur_q0_lb_term = exp((log(cur_q0_floor) - logL) / (double)t);
+      cur_q4_lb_term = exp((log(cur_q4_floor) - logL) / (double)t);
     } else {
       if(EW_[1] < e1_amgm_base) continue;
     }
@@ -1049,6 +1304,7 @@ int main(int argc,char**argv){
   for(int k=1;k<=t;k++) fprintf(stderr," %lld",nodes[k]);
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
+  if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
   fprintf(stderr,"\n");
   return 0;
