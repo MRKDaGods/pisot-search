@@ -31,7 +31,8 @@ where $P_{k+1}(z) = [p_{2k+3}](z)[p_{2k+4}](z)P_k(z) - z A_k(z)[p_{2k+3} + p_{2k
 
 ## Key Guides
 
-- **[Frontier AI Optimization Handoff (`docs/FABLE_OPTIMIZATION_HANDOFF.md`)](docs/FABLE_OPTIMIZATION_HANDOFF.md)** — Self-contained mathematical & algorithmic brief for frontier AI collaborators (e.g., Fable): exact inventory of `v0.3` prunes, the $t \ge 10$ combinatorial bottleneck, and concrete research angles including **Euclidean tensor geometry**, moment/SOS relaxations, Hermite/Bezoutian positive-definiteness, and uniform-in-$k$ structural obstructions.
+- **[Fable Optimization Results (`docs/FABLE_OPTIMIZATION_RESULTS.md`)](docs/FABLE_OPTIMIZATION_RESULTS.md)** — `enum_q` **v0.4** breakthrough (merged from PR #1): unit-circle Toeplitz/Verblunsky moment bounds, Cohn–Kumar energy-LP majorants, and leaf factored AM-GM — **100×–1,000× faster at $t = 10$**, cutting per-$t$ growth from ~39× to ~6×–14× with verified `420/420` trace −1 parity.
+- **[Frontier AI Optimization Handoff (`docs/FABLE_OPTIMIZATION_HANDOFF.md`)](docs/FABLE_OPTIMIZATION_HANDOFF.md)** — Self-contained mathematical & algorithmic brief for frontier AI collaborators (e.g., Fable).
 - **[CPU Cluster Pilot & Scalability Guide (`docs/CLUSTER_PILOT.md`)](docs/CLUSTER_PILOT.md)** — Architecture rationale (why CPU cluster over GPU), build instructions, automated strong/weak scaling pilot benchmark (`cluster/pilot_bench.py`), and Slurm array-job deployment (`cluster/slurm_array.sbatch`).
 - **[Original Conjecture & Prime Recurrence (`docs/Pisot-family-conjecture.md`)](docs/Pisot-family-conjecture.md)** — Problem background, prime-recurrence family conjecture, and near-integer $\beta_k - (k+1) \sim (k+1)^{-6}$ phenomenon.
 - **[Prime Recurrence Construction Proof (`docs/Pisot-prime-family-proof.md`)](docs/Pisot-prime-family-proof.md)** — Inductive proof that every $P_k$ ($k \ge 1$) is an irreducible Pisot polynomial of trace $-k$ and degree $d_k$.

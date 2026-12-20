@@ -21,6 +21,8 @@ ZONE="${ZONE:-us-central1-a}"
 MACHINE_TYPE="${MACHINE_TYPE:-c4-highcpu-96}"
 WORKERS="${WORKERS:-96}"
 WINDOW="${WINDOW:-98}"
+T_MIN="${T_MIN:-10}"
+T_MAX="${T_MAX:-11}"
 REPO_URL="${REPO_URL:-https://github.com/d-day/pisot-search.git}"
 NTFY_TOPIC="${NTFY_TOPIC:-pisot-search}"
 NTFY_INTERVAL="${NTFY_INTERVAL:-300}"
@@ -81,7 +83,7 @@ notify() {
     \"\$NTFY_TOPIC\" \"\$1\" \"\$2\" >/dev/null 2>&1 || true
 }
 
-notify 'GCP Pisot Started' '$MACHINE_TYPE ($WORKERS vCPUs, budget=\$$MAX_BUDGET_USD) started t=10..11 exhaustive unit search (caps_mode=certified). Updates every 5m.'
+notify 'GCP Pisot Started' '$MACHINE_TYPE ($WORKERS vCPUs, budget=\$$MAX_BUDGET_USD) started t=$T_MIN..$T_MAX exhaustive unit search (caps_mode=certified). Updates every 5m.'
 
 # Start 5-minute ntfy status watcher + in-VM budget/idle guard
 setsid python3 -u watch_status.py -i \"\$NTFY_INTERVAL\" --ntfy-topic \"\$NTFY_TOPIC\" \
@@ -92,8 +94,8 @@ setsid python3 -u \"\$HOME/pisot-search/cluster/gcp_budget_guard.py\" --watch \
   </dev/null >> gcp_budget.log 2>&1 &
 GUARD_PID=\$!
 
-# Run worker.py to completion for t=10 and t=11 across all vCPUs
-python3 -u worker.py --t-min 10 --t-max 11 --caps-mode certified --workers $WORKERS --window $WINDOW --sub-timeout 120 \
+# Run worker.py to completion for t=$T_MIN..$T_MAX across all vCPUs
+python3 -u worker.py --t-min $T_MIN --t-max $T_MAX --caps-mode certified --workers $WORKERS --window $WINDOW --sub-timeout 120 \
   >> gcp_worker.log 2>&1
 RC=\$?
 
@@ -104,7 +106,7 @@ kill \"\$WATCH_PID\" \"\$GUARD_PID\" 2>/dev/null || true
 LLL_OUT=\"\$(python3 stage1_lll.py --check-results 2>&1 | tail -n 15)\"
 SNAP=\"\$(python3 watch_status.py --once 2>&1)\"
 
-notify \"GCP Pisot t=10..11 DONE (rc=\$RC)\" \"\$SNAP
+notify \"GCP Pisot t=$T_MIN..$T_MAX DONE (rc=\$RC)\" \"\$SNAP
 
 Stage-1 LLL:
 \$LLL_OUT
