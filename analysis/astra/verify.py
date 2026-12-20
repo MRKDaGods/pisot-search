@@ -44,7 +44,7 @@ def divlin(q,x):
     for a in q[1:]:r.append(a+x*r[-1])
     return r[:-1],r[-1]
 
-def check(case,delta,q,k=2,verbose=False,control=None):
+def check(case,delta,q,k=2,verbose=False,control=None,max_prefixes=None):
     # Input Q has distinct roots in (0,4). D and H are in ascending order.
     L=q[0]
     A=mul(lift(q),[1,1] if delta else [1])
@@ -66,10 +66,10 @@ def check(case,delta,q,k=2,verbose=False,control=None):
         fixed.append((y,F(2,gcd(a,b))))
     h=lift(R)
     N=len(h)-1
-    assert N>0
+    if N<=0:return 1,0,0
     derivative=[i*D[i] for i in range(1,d)]
     prod=F(1,L*L*abs(resultant(h,derivative[::-1])))
-    mass=f0-sum(w for y,w in fixed)
+    mass=f0-sum((w for y,w in fixed),F(0))
     if mass<=0 or mass**N<prod*N**N:return 0,0,0
     if verbose:print('mass',f0,'fixed',fixed,'remaining',mass,'N',N,'LB',N*float(prod)**(1/N))
     # G=P*/D, coeffs -1/L, (F0+1)/2, mu1+1/L, mu2, ...
@@ -79,7 +79,7 @@ def check(case,delta,q,k=2,verbose=False,control=None):
     for n in range(1,d//2 if case=="A" else d-2):
         T=T1
         T0,T1=T1,[a-b for a,b in zip(mul(T1,[1,-2]),[0]*(len(T1)+1-len(T0))+T0)]
-        offset=sum(w*sum(v*y**i for i,v in enumerate(T[::-1])) for y,w in fixed)/2
+        offset=sum((w*sum(v*y**i for i,v in enumerate(T[::-1])) for y,w in fixed),F(0))/2
         lo,hi=offset-mass,offset+mass
         # 2s + b T_n(y) >= 0. Round the Nth root DOWN on a fixed grid.
         for s,b in [(1,1),(1,-1),(2,1),(2,-1),(4,1),(4,-1),(8,1),(8,-1)]:
@@ -97,8 +97,9 @@ def check(case,delta,q,k=2,verbose=False,control=None):
         out=[]
         for seq in paths:
             nodes+=1
+            if max_prefixes is not None and nodes>max_prefixes:return 1,nodes,n
             base=sum(x*D[n+2-i] for i,x in enumerate(seq))
-            shift=F(1,L) if n==1 else 0
+            shift=F(1,L) if n==1 else F(0)
             for c in range((base-L*(hi+shift)).__ceil__(),(base-L*(lo+shift)).__floor__()+1):
                 j=n+1
                 if control and c!=control[j]:continue
@@ -109,7 +110,7 @@ def check(case,delta,q,k=2,verbose=False,control=None):
                 ys=[mass]
                 a,b={y:2 for y,w in fixed},{y:y-2 for y,w in fixed}
                 for j,x in enumerate(p[2:]):
-                    ys.append(x-(F(1,L) if j==0 else 0)-sum(w*b[y] for y,w in fixed)/2)
+                    ys.append(x-(F(1,L) if j==0 else F(0))-sum((w*b[y] for y,w in fixed),F(0))/2)
                     a,b=b,{y:(y-2)*b[y]-a[y] for y,w in fixed}
                 den=L**(n+2)*2
                 for z,w in fixed:den*=w.denominator

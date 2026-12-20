@@ -24,6 +24,16 @@ if BASE not in sys.path:
     sys.path.insert(0, BASE)
 import stage2
 
+_ASTRA_DIR = os.path.abspath(os.path.join(BASE, '..', '..', 'analysis', 'astra'))
+_astra_verify = None
+if os.path.isdir(_ASTRA_DIR):
+    if _ASTRA_DIR not in sys.path:
+        sys.path.insert(0, _ASTRA_DIR)
+    try:
+        import verify as _astra_verify
+    except Exception:
+        _astra_verify = None
+
 
 def lll_reduce(B_cols, delta_lll=0.99):
     """Float-GSO LLL on columns B_cols (each column in R^m).
@@ -71,12 +81,19 @@ def lll_reduce(B_cols, delta_lll=0.99):
     return B, U
 
 
-def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000):
+def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use_astra=None):
     """Certify the Stage-1 residue simplex for a single Q(y) (descending integer coeffs).
+
+    When Astra's exact residue-moment verifier (analysis/astra/verify.py) is available and
+    enabled (default; disable via STAGE1_ASTRA=0 or use_astra=False), it runs first as an
+    exact necessary-condition fast path (~15-30ms, solving high-degree cyclotomic cases like
+    A11 d1 L2 in 25 prefixes vs >2M LLL nodes). Any unresolved candidate falls through to the
+    exact LLL + 50-digit mpmath root verifier.
 
     Returns dict:
       {
         'status': 'EMPTY' | 'FOUND' | 'BUDGET_EXCEEDED',
+        'method': 'astra_exact' | 'lll',
         'd': int, 'L': int, 'F0': float, 'lat_vol': float,
         'lll_box': int, 'bb_nodes': int, 'leaves_checked': int,
         'pisot_solutions': list of {'P_desc': [...], 'beta': float, 'next_mod': float},
@@ -85,12 +102,32 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000):
       }
     """
     t0 = time.time()
-    mp.mp.dps = dps
     t = len(Qc) - 1
     L = Qc[0]
     d = stage2.degree_d(case, t, delta)
     A_asc = stage2.reconstruct_A_coeffs(Qc, delta)  # len = 2t + 1 + delta = deg(A) + 1
     assert A_asc[0] == L and A_asc[-1] == L
+
+    if use_astra is None:
+        use_astra = (os.environ.get('STAGE1_ASTRA', '1') != '0')
+    if use_astra and _astra_verify is not None:
+        try:
+            unres, a_nodes, _ = _astra_verify.check(case, delta, Qc, k=trace_k, max_prefixes=2000)
+            if unres == 0:
+                a1 = A_asc[1]
+                F0_ex = (Fraction(2 * a1, L * L)
+                         - Fraction(2 * (trace_k + (1 if case == 'A' else 0)), L) - 1)
+                return {
+                    'status': 'EMPTY', 'method': 'astra_exact',
+                    'd': d, 'L': L, 'F0': float(F0_ex), 'lat_vol': 0.0,
+                    'lll_box': 0, 'bb_nodes': a_nodes, 'astra_prefixes': a_nodes,
+                    'leaves_checked': 0, 'pisot_solutions': [], 'simplex_points': 0,
+                    'elapsed': time.time() - t0,
+                }
+        except Exception:
+            pass  # fall through cleanly to exact LLL
+
+    mp.mp.dps = dps
 
     # Build D(z) coefficients ascending (length d + 1):
     #   Case B: D(z) = -z * A(z)
@@ -300,7 +337,7 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000):
     rec(0)
     status = 'BUDGET_EXCEEDED' if budget_hit else ('FOUND' if pisot_solutions else 'EMPTY')
     return {
-        'status': status, 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': lat_vol,
+        'status': status, 'method': 'lll', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': lat_vol,
         'lll_box': box_pts, 'bb_nodes': bb_nodes, 'leaves_checked': leaves_checked,
         'pisot_solutions': pisot_solutions, 'simplex_points': simplex_points,
         'elapsed': time.time() - t0,
@@ -333,23 +370,29 @@ def self_test():
     Q_d16 = _poly_mul(_poly_mul(Q3, Q5), Q7)
     Q_b9 = [3, -43, 253, -792, 1432, -1523, 934, -313, 51, -3]
     Q_b10 = [2, -33, 228, -860, 1937, -2679, 2258, -1119, 306, -41, 2]
+    Q_a11 = [2, -35, 261, -1086, 2774, -4511, 4691, -3058, 1195, -259, 27, -1]
 
     print('=== stage1_lll.py Self-Test ===')
     r16 = certify_Q_simplex('A', 1, Q_d16, trace_k=1)
-    print(f"  d16A (trace -1, L=1): status={r16['status']} pisot={len(r16['pisot_solutions'])} "
+    print(f"  d16A (trace -1, L=1): status={r16['status']} method={r16['method']} pisot={len(r16['pisot_solutions'])} "
           f"beta={r16['pisot_solutions'][0]['beta']:.6f} ({r16['elapsed']:.3f}s)")
     assert r16['status'] == 'FOUND' and len(r16['pisot_solutions']) == 1
     assert abs(r16['pisot_solutions'][0]['beta'] - 2.0155608) < 1e-5
 
     rb9 = certify_Q_simplex('B', 1, Q_b9, trace_k=2)
-    print(f"  B9 d1 L3 (d=21):      status={rb9['status']} box={rb9['lll_box']:,} "
-          f"leaves={rb9['leaves_checked']} ({rb9['elapsed']:.3f}s)")
+    print(f"  B9 d1 L3 (d=21):      status={rb9['status']} method={rb9['method']} "
+          f"nodes={rb9['bb_nodes']:,} ({rb9['elapsed']:.3f}s)")
     assert rb9['status'] == 'EMPTY'
 
     rb10 = certify_Q_simplex('B', 1, Q_b10, trace_k=2)
-    print(f"  B10 d1 L2 (d=23):     status={rb10['status']} box={rb10['lll_box']:,} "
-          f"leaves={rb10['leaves_checked']} ({rb10['elapsed']:.3f}s)")
+    print(f"  B10 d1 L2 (d=23):     status={rb10['status']} method={rb10['method']} "
+          f"nodes={rb10['bb_nodes']:,} ({rb10['elapsed']:.3f}s)")
     assert rb10['status'] == 'EMPTY'
+
+    ra11 = certify_Q_simplex('A', 1, Q_a11, trace_k=2)
+    print(f"  A11 d1 L2 (d=26):     status={ra11['status']} method={ra11['method']} "
+          f"nodes={ra11['bb_nodes']:,} ({ra11['elapsed']:.3f}s)")
+    assert ra11['status'] == 'EMPTY' and ra11['method'] == 'astra_exact'
     print('SELF-TEST PASSED!')
 
 
