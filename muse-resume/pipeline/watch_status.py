@@ -230,7 +230,23 @@ def main():
                     help='optional GitHub Gist ID to PATCH in place (uses GITHUB_TOKEN)')
     ap.add_argument('--hourly-usd', type=float, default=0.0,
                     help='estimated hourly USD cost for dashboard display')
+    ap.add_argument('--prior-usd', type=float, default=-1.0,
+                    help='override prior cumulative USD (default: auto-load from cost_state.json)')
+    ap.add_argument('--cost-state', type=str, default=os.path.join(BASE, 'cost_state.json'),
+                    help='persistent file tracking cumulative cost across restarts/preemptions')
     args = ap.parse_args()
+
+    prior_usd = 0.0
+    prior_elapsed = 0.0
+    if args.cost_state and os.path.exists(args.cost_state):
+        try:
+            cs = json.load(open(args.cost_state))
+            prior_usd = float(cs.get('cum_usd', 0.0))
+            prior_elapsed = float(cs.get('cum_elapsed_sec', 0.0))
+        except Exception:
+            pass
+    if args.prior_usd >= 0.0:
+        prior_usd = args.prior_usd
 
     tg_token = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
     if args.telegram_token_file and os.path.exists(args.telegram_token_file):
@@ -264,13 +280,25 @@ def main():
 
         elapsed = now - t_start
         est_usd = (elapsed / 3600.0) * args.hourly_usd if args.hourly_usd > 0 else 0.0
+        cum_usd = prior_usd + est_usd
+        cum_elapsed = prior_elapsed + elapsed
+        if args.cost_state and args.hourly_usd > 0:
+            try:
+                tmp_c = args.cost_state + '.tmp'
+                with open(tmp_c, 'w') as fc:
+                    json.dump({'cum_usd': round(cum_usd, 4), 'cum_elapsed_sec': round(cum_elapsed, 1), 'updated_ts': int(now)}, fc)
+                os.replace(tmp_c, args.cost_state)
+            except Exception:
+                pass
         payload = {
             'updated_ts': int(now),
             'updated_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)),
             'host': platform.node(),
             'vcpus': os.cpu_count() or 1,
             'elapsed_sec': round(elapsed, 1),
+            'cum_elapsed_sec': round(cum_elapsed, 1),
             'est_usd': round(est_usd, 3),
+            'cum_usd': round(cum_usd, 3),
             'current_nps': round(nps, 1),
             'completed_tasks': st['completed_tasks'],
             'session_completed': max(0, st['completed_tasks'] - base_done),

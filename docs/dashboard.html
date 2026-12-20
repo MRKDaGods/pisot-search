@@ -60,14 +60,22 @@
   .bar-fill { height: 100%; background: linear-gradient(90deg, #0ea5e9, #34d399); transition: width 0.4s ease; }
   .bar-fill.done { background: var(--green); }
   .task-row {
-    display: grid; grid-template-columns: 92px 1fr 115px; align-items: center;
+    display: grid; grid-template-columns: 90px 1fr 165px; align-items: center;
     gap: 8px; padding: 6px 0; border-top: 1px solid rgba(30,42,74,0.6);
-    font-size: 0.8rem; font-variant-numeric: tabular-nums;
+    font-size: 0.78rem; font-variant-numeric: tabular-nums;
   }
   .task-row:first-child { border-top: none; }
   .surv-badge {
-    display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: 0.72rem;
+    display: inline-block; padding: 1px 5px; border-radius: 6px; font-size: 0.71rem;
     background: rgba(251, 191, 36, 0.16); color: var(--amber); font-weight: 600;
+  }
+  .dead-badge {
+    display: inline-block; padding: 1px 5px; border-radius: 6px; font-size: 0.71rem;
+    background: rgba(148, 163, 184, 0.14); color: var(--muted); font-weight: 600;
+  }
+  .valid-badge {
+    display: inline-block; padding: 1px 5px; border-radius: 6px; font-size: 0.71rem;
+    background: rgba(52, 211, 153, 0.22); color: var(--green); font-weight: 700;
   }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   footer { font-size: 0.72rem; color: var(--muted); text-align: center; margin-top: 10px; }
@@ -99,7 +107,7 @@
       <div id="kpiSurvSub" class="kpi-sub">AM-GM · dead · valid</div>
     </div>
     <div class="card kpi">
-      <div class="kpi-label">Run Cost / Time</div>
+      <div class="kpi-label">Cumulative Cost</div>
       <div id="kpiCost" class="kpi-val">—</div>
       <div id="kpiElapsed" class="kpi-sub">—</div>
     </div>
@@ -208,10 +216,16 @@ function render(d) {
   kpiSurvEl.style.color = validP > 0 ? 'var(--green)' : '';
   document.getElementById('kpiSurvSub').textContent =
     `${totSurv} AM-GM · ${deadP} dead · ${validP} valid`;
-  document.getElementById('kpiCost').textContent =
-    d.est_usd != null ? '$' + d.est_usd.toFixed(2) : '$0.00';
+  const cumUsd = (d.cum_usd != null) ? d.cum_usd : (d.est_usd != null ? d.est_usd : 0);
+  const sesUsd = (d.est_usd != null) ? d.est_usd : 0;
+  document.getElementById('kpiCost').textContent = '$' + cumUsd.toFixed(2);
+  const elStr = d.cum_elapsed_sec != null
+    ? `total ${fmtDur(d.cum_elapsed_sec)}`
+    : (d.elapsed_sec != null ? `session ${fmtDur(d.elapsed_sec)}` : 'local');
   document.getElementById('kpiElapsed').textContent =
-    d.elapsed_sec != null ? `elapsed ${fmtDur(d.elapsed_sec)}` : 'local';
+    (d.cum_usd != null && Math.abs(cumUsd - sesUsd) > 0.005)
+      ? `ses $${sesUsd.toFixed(2)} · ${elStr}`
+      : elStr;
 
   drawSpark(d.history || []);
 
@@ -234,14 +248,29 @@ function render(d) {
   if (!act.length) {
     actEl.innerHTML = '<div style="color:var(--muted)">No active checkpoints</div>';
   } else {
-    actEl.innerHTML = act.map(a => `
+    actEl.innerHTML = act.map(a => {
+      const dead = a.dead_pisots || 0;
+      const valid = a.valid_pisots || 0;
+      const living = Math.max(0, (a.surv || 0) - dead - valid);
+      let badge = '';
+      if (valid > 0) {
+        badge = `<span class="valid-badge">🏆${valid}</span> <span class="dead-badge">☠${dead}</span>`;
+      } else if (living > 0) {
+        badge = `<span class="surv-badge">🟢${living}</span> <span class="dead-badge">☠${dead}</span>`;
+      } else if (dead > 0) {
+        badge = `<span class="dead-badge">🟢0 ☠${dead}</span>`;
+      } else {
+        badge = `<span class="dead-badge" style="opacity:0.55">🟢0 ☠0</span>`;
+      }
+      return `
       <div class="task-row">
         <div class="mono" style="font-weight:600">${a.label}</div>
         <div class="bar-track"><div class="bar-fill" style="width:${a.pct.toFixed(1)}%"></div></div>
         <div class="mono" style="text-align:right">
-          ${a.pct.toFixed(0)}% · ${fmtNodes(a.nodes)} ${a.surv ? `<span class="surv-badge">s=${a.surv}${a.dead_pisots ? ` (${a.dead_pisots}☠)` : ''}</span>` : ''}
+          ${a.pct.toFixed(0)}% · ${fmtNodes(a.nodes)} ${badge}
         </div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
   }
 }
 

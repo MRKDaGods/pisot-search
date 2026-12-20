@@ -32,3 +32,5 @@ cluster/pilot_results/
 cluster/hunt_results/
 slurm-*.out
 slurm-*.err
+
+muse-resume/pipeline/cost_state.json
