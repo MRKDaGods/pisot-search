@@ -90,7 +90,7 @@ double vb_tail_[2][2][64]; // [delta][is_A][n] : sum_{j>=n} max_alpha g_j  (incl
 double vb_base_=0.0;       // 2t log 2t
 long long vb_prunes=0, vb_infeasible=0, ck_prunes=0, ck_range_cut=0;
 int ck_nb=0;                      // bank size
-double ck_kap_[CKB][64];          // kappa_k^{(M)}, k = 1..t
+double ck_kap_T_[64][CKB] __attribute__((aligned(64))); // transposed kappa_k^{(M)} for stride-1 SIMD
 // A "variant" is a vector of fixed point charges q_w >= 0 on the unit circle (closed under
 // conjugation).  For N unit atoms z_j and any variant,
 //   log Delta_z + sum_w 2 q_w sum_j log|z_j - w|
@@ -101,8 +101,8 @@ typedef struct { long double th; int mult; double q; } ck_site_t;   // mult 2 = 
 ck_site_t ck_sites_[VMAX][40]; int ck_nsites_[VMAX];
 int ck_nvar=0;
 double ck_offt_[VMAX][64];        // sum_w q_w w^k
-double ck_const_[VMAX][CKB];
-double ck_s_[VMAX][64][CKB];      // running sums per level
+double ck_const_[VMAX][CKB] __attribute__((aligned(64)));
+double ck_s_[VMAX][64][CKB] __attribute__((aligned(64)));      // running sums per level
 // necessary-interval constraints: alternatives (OR) of conjunctions (AND) of  bound_v >= req
 int ci_nalt=0, ci_n_[2], ci_v_[2][VMAX];
 double ci_req_[2][VMAX];
@@ -151,14 +151,18 @@ static inline int vb_prepare(int n, long long Ecap, __int128 *azb, __int128 *sb)
   return 1;
 }
 
-// Set level-n moment data for candidate E (after vb_prepare) and run the Levinson step.
-// Returns 0 ok, 1 Toeplitz-infeasible.
-static inline int vb_extend(int n, long long E, __int128 azb, __int128 sb){
+// Set level-n exact moment data for candidate E (cheap: 3 integer ops + 1 div).
+static inline void vb_set_moment(int n, long long E, __int128 azb, __int128 sb){
   __int128 sE = (__int128)n * ipowL_[n-1] * (__int128)E;
   if(n&1){ AZ_[n] = azb - (__int128)E; SZ_[n] = sb + sE; }
   else   { AZ_[n] = azb + (__int128)E; SZ_[n] = sb - sE; }
   vb_c_[n] = (long double)SZ_[n] / (long double)ipowL_[n];
   vb_ok_[n]=1; tz_ok_[n]=0;
+}
+
+// Run level-n Levinson step (only called if Energy-LP did not already prune E).
+// Returns 0 ok, 1 Toeplitz-infeasible.
+static inline int vb_levinson(int n){
   int k=n-1;
   if(!tz_ok_[k]) return 0;
   long double num=0.0L;
@@ -184,15 +188,19 @@ static inline int vb_extend(int n, long long E, __int128 azb, __int128 sb){
   return 0;
 }
 
-// Energy-LP running sums at level n for variant v; returns min over the bank (bound on log D_v).
+// Energy-LP running sums at level n for variant v (contiguous stride-1 SIMD loop).
 static inline double ck_level(int v, int n){
   double x = (double)vb_c_[n] + ck_off(v, n);
   double x2 = x*x, best = 1e300;
-  const double *sp = ck_s_[v][n-1]; double *sn = ck_s_[v][n];
-  for(int m=0;m<ck_nb;m++){
-    double s = sp[m] + ck_kap_[m][n]*x2;
+  const double * restrict sp = ck_s_[v][n-1];
+  double * restrict sn = ck_s_[v][n];
+  const double * restrict kp = ck_kap_T_[n];
+  const double * restrict cc = ck_const_[v];
+  int nb = ck_nb;
+  for(int m=0;m<nb;m++){
+    double s = sp[m] + kp[m]*x2;
     sn[m] = s;
-    double b = ck_const_[v][m] + s;
+    double b = cc[m] + s;
     if(b < best) best = b;
   }
   return best;
@@ -206,32 +214,43 @@ static inline double vb_whole_lb(int is_A, int delta, double logD, double Q0_max
   return (2.0*t) * exp((-(double)(d + 2*t) * logL - logD) / (2.0*t)) + extra_min;
 }
 
-// Best available upper bound on log D for (is_A, delta) at level n.
-//   ckv   : energy-LP bound for this variant (fractional charges)
-//   ck0   : energy-LP bound for plain Delta_z
-static inline double vb_logD(int n, int is_A, int delta, double ckv, double ck0, double Q0_max, double Q4_max){
+// Energy-LP-only upper bound on log D (skips Levinson if this already prunes).
+static inline double vb_ck_logD(int is_A, int delta, double ckv, double ck0, double Q0_max, double Q4_max){
   double ext = (delta ? (log(Q0_max) - logL) : 0.0) + (is_A ? (log(Q4_max) - logL) : 0.0);
-  double b = ckv;
-  if(tz_ok_[n]){
-    double toep_joint = vb_base_ + (double)vb_sD_[n] + (delta ? (double)vb_s0_[n] : 0.0)
-                      + (is_A ? (double)vb_s4_[n] : 0.0) + vb_tail_[delta][is_A][n];
-    double toep_split = vb_base_ + (double)vb_sD_[n] + vb_tail_[0][0][n] + ext;
-    b = fmin(b, fmin(toep_joint, toep_split));
-  }
-  b = fmin(b, ck0 + ext);
-  return b;
+  return fmin(ckv, ck0 + ext);
 }
 
-// Level-n whole-polynomial AM-GM lower bound from the v0.4 conditional bounds.
-static inline double vb_mode_lb(int n, double Q0_max, double Q4_max){
+// Toeplitz/Verblunsky upper bound on log D (called only when tz_ok_[n] is true).
+static inline double vb_toep_logD(int n, int is_A, int delta, double Q0_max, double Q4_max){
+  double ext = (delta ? (log(Q0_max) - logL) : 0.0) + (is_A ? (log(Q4_max) - logL) : 0.0);
+  double toep_joint = vb_base_ + (double)vb_sD_[n] + (delta ? (double)vb_s0_[n] : 0.0)
+                    + (is_A ? (double)vb_s4_[n] : 0.0) + vb_tail_[delta][is_A][n];
+  double toep_split = vb_base_ + (double)vb_sD_[n] + vb_tail_[0][0][n] + ext;
+  return fmin(toep_joint, toep_split);
+}
+
+// Level-n whole-polynomial AM-GM lower bound: Energy-LP only (pre-Levinson).
+static inline double vb_ck_mode_lb(int n, double Q0_max, double Q4_max, double *ck0_out, double *ck1_out){
   double ck0 = ck_level(0, n);
   double ck1 = (ck_nvar > 1) ? ck_level(1, n) : ck0;
-  if(mode==MODE_A0) return vb_whole_lb(1,0, vb_logD(n,1,0,ck1,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
-  if(mode==MODE_A1) return vb_whole_lb(1,1, vb_logD(n,1,1,ck1,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
-  if(mode==MODE_B0) return vb_whole_lb(0,0, vb_logD(n,0,0,ck0,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
-  if(mode==MODE_B1) return vb_whole_lb(0,1, vb_logD(n,0,1,ck1,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
-  double lbA = vb_whole_lb(1,1, vb_logD(n,1,1,ck1,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
-  double lbB = vb_whole_lb(0,0, vb_logD(n,0,0,ck0,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
+  *ck0_out = ck0; *ck1_out = ck1;
+  if(mode==MODE_A0) return vb_whole_lb(1,0, vb_ck_logD(1,0,ck1,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
+  if(mode==MODE_A1) return vb_whole_lb(1,1, vb_ck_logD(1,1,ck1,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
+  if(mode==MODE_B0) return vb_whole_lb(0,0, vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
+  if(mode==MODE_B1) return vb_whole_lb(0,1, vb_ck_logD(0,1,ck1,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
+  double lbA = vb_whole_lb(1,1, vb_ck_logD(1,1,ck1,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
+  double lbB = vb_whole_lb(0,0, vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max), Q0_max,Q4_max);
+  return fmin(lbA, lbB);
+}
+
+// Level-n whole-polynomial AM-GM lower bound: Toeplitz/Verblunsky + Energy-LP combined (exact v0.4 parity).
+static inline double vb_toep_mode_lb(int n, double Q0_max, double Q4_max, double ck0, double ck1){
+  if(mode==MODE_A0) return vb_whole_lb(1,0, fmin(vb_ck_logD(1,0,ck1,ck0,Q0_max,Q4_max), vb_toep_logD(n,1,0,Q0_max,Q4_max)), Q0_max,Q4_max);
+  if(mode==MODE_A1) return vb_whole_lb(1,1, fmin(vb_ck_logD(1,1,ck1,ck0,Q0_max,Q4_max), vb_toep_logD(n,1,1,Q0_max,Q4_max)), Q0_max,Q4_max);
+  if(mode==MODE_B0) return vb_whole_lb(0,0, fmin(vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max), vb_toep_logD(n,0,0,Q0_max,Q4_max)), Q0_max,Q4_max);
+  if(mode==MODE_B1) return vb_whole_lb(0,1, fmin(vb_ck_logD(0,1,ck1,ck0,Q0_max,Q4_max), vb_toep_logD(n,0,1,Q0_max,Q4_max)), Q0_max,Q4_max);
+  double lbA = vb_whole_lb(1,1, fmin(vb_ck_logD(1,1,ck1,ck0,Q0_max,Q4_max), vb_toep_logD(n,1,1,Q0_max,Q4_max)), Q0_max,Q4_max);
+  double lbB = vb_whole_lb(0,0, fmin(vb_ck_logD(0,0,ck0,ck0,Q0_max,Q4_max), vb_toep_logD(n,0,0,Q0_max,Q4_max)), Q0_max,Q4_max);
   return fmin(lbA, lbB);
 }
 
@@ -246,10 +265,11 @@ static inline int ck_c_interval(int n, double *clo, double *chi){
       int v = ci_v_[a][q]; double req = ci_req_[a][q];
       double R2 = 1e300;
       const double *sp = ck_s_[v][n-1];
+      const double *kp_row = ck_kap_T_[n];
       for(int m=0;m<ck_nb;m++){
         double bud = ck_const_[v][m] + sp[m] - req;
         if(bud < 0.0){ dead = 1; break; }
-        double kp = -ck_kap_[m][n];
+        double kp = -kp_row[m];
         if(kp > 1e-300){ double r2 = bud / kp; if(r2 < R2) R2 = r2; }
       }
       if(dead) break;
@@ -563,14 +583,21 @@ void rec(int k,double *g,double *roots){
         if(ph2 + u_tail_[n] < req0 || ph4 + u_tail_[n] < req4) continue;
       }
 
-      // 3b. v0.4 conditional bounds: Toeplitz feasibility + Verblunsky + energy-LP bank
+      // 3b. v0.4.1 conditional bounds: Energy-LP BEFORE Levinson (skips Levinson + 3x logl on pruned candidates!)
       if(vb_use){
-        if(vb_extend(n, E, vb_azb, vb_sb)){ vb_infeasible++; continue; }
+        vb_set_moment(n, E, vb_azb, vb_sb);
         if(smode){
           if(smode_prune(n, Q0_max, Q4_max)){ sm_prunes++; continue; }
+          if(vb_levinson(n)){ vb_infeasible++; continue; }
         } else {
-          double lbv = vb_mode_lb(n, Q0_max, Q4_max);
-          if(lbv > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
+          double ck0, ck1;
+          double lb_ck = vb_ck_mode_lb(n, Q0_max, Q4_max, &ck0, &ck1);
+          if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
+          if(vb_levinson(n)){ vb_infeasible++; continue; }
+          if(tz_ok_[n]){
+            double lb_tp = vb_toep_mode_lb(n, Q0_max, Q4_max, ck0, ck1);
+            if(lb_tp > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
+          }
         }
       } else { vb_ok_[n] = 0; tz_ok_[n] = 0; }
 
@@ -875,7 +902,7 @@ int main(int argc,char**argv){
     ck_nb = 0;
     int Mlo = (N < 3) ? 3 : N, Mhi = 3*(N + maxpts) + 2;
     if(Mhi > Mlo + CKB - 1) Mhi = Mlo + CKB - 1;
-    for(int M=Mlo; M<=Mhi && ck_nb<CKB; M++){
+    for(int M=Mlo; M<=Mhi && ck_nb<CKB; M += (M < Mlo+8 ? 1 : (M < 2*Mlo ? 2 : 4))){
       // G_k = sum_{m=1}^{M-1} cos(2 pi k m / M) log(2 sin(pi m / M)),  k = 1..M-1
       long double lg[512], G1 = 0.0L, kap[512], kap0, v0;
       if(M > 500) break;
@@ -892,7 +919,7 @@ int main(int argc,char**argv){
         if(kap[k] > 0.0L) kap[k] = 0.0L;
       }
       if(!okb) continue;
-      for(int k=0;k<64;k++) ck_kap_[ck_nb][k] = (k>=1 && k<M) ? (double)kap[k] : 0.0;
+      for(int k=0;k<64;k++) ck_kap_T_[k][ck_nb] = (k>=1 && k<M) ? (double)kap[k] : 0.0;
       for(int vv=0; vv<ck_nvar; vv++){
         // expand sites into points
         long double pth[80]; double pq[80]; int np = 0;
@@ -975,7 +1002,8 @@ int main(int argc,char**argv){
       vb_sD_[0]=vb_s0_[0]=vb_s4_[0]=0.0L; vb_ok_[0]=1; tz_ok_[0]=1;
       __int128 azb, sb;
       if(vb_prepare(1, E1, &azb, &sb)){
-        if(vb_extend(1, E1, azb, sb)){ vb_infeasible++; continue; }
+        vb_set_moment(1, E1, azb, sb);
+        if(vb_levinson(1)){ vb_infeasible++; continue; }
         // minimal log D needed (extra >= 0 relaxation):  lb_pairs <= F0 (1+1e-6)
         int dead;
         if(smode){

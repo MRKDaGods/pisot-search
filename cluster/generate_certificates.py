@@ -218,7 +218,7 @@ def build_trace1_certificate(workers):
     return cert
 
 
-def build_trace2_partial_certificate(workers):
+def build_trace2_partial_certificate(workers, cert_max_t=10):
     t0 = time.time()
     res_path = os.path.join(PIPE_DIR, 'stage2_results.jsonl')
     rows = [json.loads(l) for l in open(res_path) if l.strip()]
@@ -271,6 +271,8 @@ def build_trace2_partial_certificate(workers):
                 'Q': s['Q'], 'F0': s['F0'], 'LB': s['LB'], 'trace_k': 2,
             })
     for k, ck in sorted(ckpts.items()):
+        if k[1] > cert_max_t:
+            continue
         for s in ck.get('survivors', []):
             amgm_items.append({
                 'source': 'in_progress_checkpoint',
@@ -279,9 +281,18 @@ def build_trace2_partial_certificate(workers):
                 'Q': s['Q'], 'F0': s['F0'], 'LB': s['LB'], 'trace_k': 2,
             })
 
-    print(f'[trace -2] Certifying all {len(amgm_items)} AM-GM survivors via Stage-1 LLL on {workers} workers...', flush=True)
+    print(f'[trace -2] Certifying {len(amgm_items)} AM-GM survivors (t <= {cert_max_t}) via Stage-1 LLL on {workers} workers...', flush=True)
+    cert_results = []
     with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
-        cert_results = list(ex.map(_certify_one_survivor, amgm_items))
+        futs = [ex.submit(_certify_one_survivor, it) for it in amgm_items]
+        for idx, fut in enumerate(concurrent.futures.as_completed(futs), 1):
+            r = fut.result()
+            cert_results.append(r)
+            if r['status'] != 'EMPTY':
+                print(f"  [!] {r['case']}{r['t']} d{r['delta']} L{r['L']} status={r['status']} sols={len(r['pisot_solutions'])}", flush=True)
+            if idx % 25 == 0 or idx == len(amgm_items):
+                print(f'  [trace -2] LLL progress: {idx}/{len(amgm_items)} ({time.time()-t0:.1f}s)', flush=True)
+    cert_results.sort(key=lambda r: (r['t'], r['L'], r['case'], r['delta'], r['Q']))
 
     active_summary = []
     for k, ck in sorted(ckpts.items()):
@@ -313,7 +324,7 @@ def build_trace2_partial_certificate(workers):
             'L_caps_mode': 'certified (conditional on analysis/subagent1_cap_lp.py strict-convexity Smyth LP + mod-2 resultant bounds)',
             'status': 'PARTIAL / INCOMPLETE',
             'caveats': [
-                'Incomplete search: t <= 9 is 100% complete (187/187 tasks: 161 for t<=8 + 26 for t=9), t = 10 is 4/33 complete (+8 in progress), t = 11..17 not started.',
+                'Incomplete search: t <= 10 is 100% complete (220/220 tasks: 161 for t<=8, 26 for t=9, 33 for t=10), t = 11..17 incomplete/not started.',
                 'Covers units (|c0| = 1) only; non-units (|c0| >= 2) are a separate branch (branch_b.py / analysis/subagent3_nonunit.py).',
                 'L-caps are conditional on independent verification of analysis/subagent1_cap_lp.py.',
                 'Stage-2 enum_q.c uses IEEE-754 double arithmetic with conservative margins (exploration-grade, not ball-arithmetic certified).',
