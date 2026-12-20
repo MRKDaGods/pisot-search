@@ -9,10 +9,11 @@ set -euo pipefail
 
 export PATH="$HOME/google-cloud-sdk/bin:$PATH"
 
-VM_NAME="${VM_NAME:-pisot-t11}"
+VM_NAME="${VM_NAME:-pisot-t12}"
 ZONE="${ZONE:-us-central1-a}"
-T_MIN="${T_MIN:-11}"
-T_MAX="${T_MAX:-11}"
+T_MIN="${T_MIN:-12}"
+T_MAX="${T_MAX:-12}"
+AUTO_BENCH="${AUTO_BENCH:-1}"
 REPO_URL="${REPO_URL:-https://github.com/d-day/pisot-search.git}"
 NTFY_TOPIC="${NTFY_TOPIC:-pisot-search}"
 NTFY_INTERVAL="${NTFY_INTERVAL:-10}"
@@ -65,7 +66,7 @@ elif [ "$MACHINE_TYPE" = "c4-highcpu-16" ]; then
   WORKERS=16; WINDOW=18; HOURLY_USD=0.16
 fi
 
-echo "=== Building v0.4.1 on $VM_NAME ($MACHINE_TYPE, $WORKERS vCPUs) and launching t=$T_MIN..$T_MAX ==="
+echo "=== Building v0.5 on $VM_NAME ($MACHINE_TYPE, $WORKERS vCPUs) and launching t=$T_MIN..$T_MAX ==="
 gcloud compute ssh "$VM_NAME" --zone="$ZONE" --quiet --command="
 set -euo pipefail
 which gcc >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq gcc git python3 python3-pip >/dev/null)
@@ -93,7 +94,17 @@ notify() {
     \"\$NTFY_TOPIC\" \"\$1\" \"\$2\" >/dev/null 2>&1 || true
 }
 
-notify 'GCP Pisot Started' '$MACHINE_TYPE ($WORKERS vCPUs, v0.4.1, budget=\$$MAX_BUDGET_USD) started t=$T_MIN..$T_MAX. Live dashboard: https://d-day.github.io/pisot-search/dashboard.html'
+BENCH_SUMMARY=\"auto-bench skipped\"
+if [ \"$AUTO_BENCH\" != \"0\" ] && [ ! -f startup_bench.txt ]; then
+  BENCH_SUMMARY=\"\\\$(python3 \\\"\\\$HOME/pisot-search/cluster/startup_bench.py\\\" --workers $WORKERS --t-min $T_MIN --t-max $T_MAX --hourly-usd $HOURLY_USD 2>&1 || echo 'bench failed')\"
+  echo \"\\\$BENCH_SUMMARY\" > startup_bench.txt
+elif [ -f startup_bench.txt ]; then
+  BENCH_SUMMARY=\"Resumed from checkpoint (prior bench cached)\"
+fi
+
+notify 'GCP Pisot Started' \"$MACHINE_TYPE ($WORKERS vCPUs, v0.5, budget=\\\$$MAX_BUDGET_USD) t=$T_MIN..$T_MAX.
+\\\$BENCH_SUMMARY
+Live dashboard: https://d-day.github.io/pisot-search/dashboard.html\"
 
 setsid python3 -u watch_status.py -i \"\$NTFY_INTERVAL\" \
   --gcs-uri \"$STATUS_GCS_URI\" \
@@ -110,6 +121,9 @@ GUARD_PID=\$!
 python3 -u worker.py --t-min $T_MIN --t-max $T_MAX --caps-mode certified --workers $WORKERS --window $WINDOW --sub-timeout 120 \
   >> gcp_worker.log 2>&1
 RC=\$?
+if [ \"\$RC\" -eq 0 ]; then
+  touch \"\$HOME/pisot_job_done\"
+fi
 
 # Final dashboard publish before shutting down watcher
 python3 -u watch_status.py --once --gcs-uri \"$STATUS_GCS_URI\" --hourly-usd $HOURLY_USD >/dev/null 2>&1 || true
@@ -124,6 +138,10 @@ sleep 5
 sudo poweroff
 INNER
 chmod +x ~/run_job.sh
+rm -f ~/pisot_job_done
+
+# Auto-resume on Spot restart via @reboot cron (skips if ~/pisot_job_done exists)
+(crontab -l 2>/dev/null | grep -v 'run_job.sh'; echo '@reboot sleep 10 && [ ! -f \$HOME/pisot_job_done ] && setsid \$HOME/run_job.sh </dev/null >>/tmp/run_job.out 2>&1 &') | crontab -
 
 setsid ~/run_job.sh </dev/null >/tmp/run_job.out 2>&1 &
 sleep 5
