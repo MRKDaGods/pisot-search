@@ -118,6 +118,10 @@ def amgm_filter(case, A, d, L, trace_k=2):
             return float(F0), float('inf'), False
         prod = mp.mpf(res) / mp.mpf(Lg) ** Dprime.degree()
         term = e * (1 / (mp.mpf(Lg) ** d * prod)) ** (mp.mpf(1) / e)
+        if g.all_coeffs() == [1, 1] and case == 'B' and d % 2 == 1 and res % 2 == 0:
+            # Astra Round-2 Odd Case B (B1) endpoint parity rule:
+            # P(-1) == P(1) == -Q(4) == Q(0) (mod 2) and P(-1) != 0 => |P(-1)| >= 2 when 2 | Q(0)
+            term = mp.mpf(2) / mp.mpf(res)
         if g.all_coeffs() == [1, 1, 1]:
             if not phi3_checked:
                 phi3_term = phi3_integrality_lb(case, A, D, _verified_div=True)
@@ -194,7 +198,7 @@ def whole_lb(Qc, case, delta, L, d, trace_k=2):
     P_rest = Fraction(disc * disc * Q0 ** a * Q4 ** b, L ** c)
     extra = Fraction(0)
     if delta:
-        extra += Fraction(1, Q0) if case == 'B' else Fraction(1, 2 * Q0)
+        extra += Fraction(2 if Q0 % 2 == 0 else 1, Q0) if case == 'B' else Fraction(1, 2 * Q0)
     if case == 'A':
         extra += Fraction(1, Q4) if not delta else Fraction(1, 2 * Q4)
     E = 2 * t

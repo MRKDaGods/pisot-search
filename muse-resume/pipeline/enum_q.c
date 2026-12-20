@@ -855,7 +855,7 @@ static int lf_reject(double ld_Q, long long E, __int128 ew){
     int a_exp = dl ? 2 : 1, b_exp = 1 + ia, c_exp = (2*t - 2) + dl + ia;
     double logP = 2.0*ld_Q + a_exp*log((double)E) + b_exp*log((double)ew) - c_exp*logL;
     double extra = 0.0;
-    if(dl) extra += ia ? (0.5/(double)E) : (1.0/(double)E);
+    if(dl) extra += ia ? (0.5/(double)E) : ((((E & 1) == 0) ? 2.0 : 1.0)/(double)E);
     if(ia) extra += dl ? (0.5/(double)ew) : (1.0/(double)ew);
     int Nr = 2*t - efix;
     double lb = term[ia][dl] + extra;
@@ -1133,6 +1133,9 @@ void rec(int k,double *g,double *roots){
           if(!degen && ld < log_disc_use) log_disc_use = ld;
         }
         double lb = mode_whole_lb(log_disc_use, Q0_max, Q4_max);
+        // Astra Round-2 Odd Case B (B1) endpoint parity rule: P(-1) == P(1) == Q(0) (mod 2)
+        // and P(-1) != 0 => r_{-1} >= 2/|Q(0)| when Q(0) is even (+1/|Q(0)| over base 1/|Q(0)|).
+        if(mode == MODE_B1 && n == t && (E & 1) == 0) lb += 1.0 / (double)E;
         // Conservative relative margin 1e-7 at n==t (float hv[i]+c) vs 1e-9 at n<t
         double margin = (n == t) ? (1.0 + 1e-7) : (1.0 + 1e-9);
         if(lb > cur_F0 * margin) continue;
