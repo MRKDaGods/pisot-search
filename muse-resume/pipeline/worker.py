@@ -4,7 +4,7 @@
 Stage A: exact Z[omega] kill check for d=37 L=1 survivor + controls summary.
 Stage B: Stage-2 Q(y) enumeration for L>=2, t increasing, both cases,
          AM-GM + Phi_3 integrality filter, results appended to
-         stage2_results.jsonl (resume: completed keys skipped).
+         q_search_results.jsonl (resume: completed keys skipped).
 Progress: progress_pipeline.txt rewritten after each (case,t,delta,L) task.
 
 L caps modes (--caps-mode):
@@ -19,16 +19,16 @@ L caps modes (--caps-mode):
 --assume-large-L-caps kept as alias for --caps-mode large.
 """
 import argparse, concurrent.futures, hashlib, json, os, time
-import stage2
+import q_search
 from stage1 import A_poly, write_progress
-from stage2 import (run_case, amgm_filter, ceiling, degree_d,
+from q_search import (run_case, amgm_filter, ceiling, degree_d,
                     cleanup_qcache, process_one_subtask, split_result,
                     cleanup_split, load_or_init_split, EnumTimeout,
                     run_spec_isolated, apply_spec_outcome, _qcache_path,
                     _save_split, filter_lines)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-RESULTS = os.path.join(BASE, 'stage2_results.jsonl')
+RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
 
 
 def parse_shard_spec(spec):
@@ -103,8 +103,8 @@ def main():
     if trace_k != 2:
         # Isolate non-trace-2 runs (e.g., trace -1 benchmark) from trace -2 ledgers/checkpoints!
         import stage1
-        results_path = args.results_file or os.path.join(BASE, f'stage2_results_tr{trace_k}.jsonl')
-        stage2.CKPT_DIR = os.path.join(BASE, f'stage2_checkpoint_tr{trace_k}')
+        results_path = args.results_file or os.path.join(BASE, f'q_search_results_tr{trace_k}.jsonl')
+        q_search.CKPT_DIR = os.path.join(BASE, f'q_search_checkpoint_tr{trace_k}')
         stage1.PROGRESS = os.path.join(BASE, f'progress_pipeline_tr{trace_k}.txt')
     else:
         results_path = args.results_file or RESULTS

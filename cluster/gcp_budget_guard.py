@@ -101,19 +101,10 @@ def watch_budget(machine_type, budget_usd, ntfy_topic, override_hourly=0.0, idle
         est_usd = elapsed_hr * rate
         frac = est_usd / budget_usd if budget_usd > 0 else 1.0
 
-        for pct in (50, 80, 95):
-            if frac >= pct / 100.0 and pct not in warned:
-                warned.add(pct)
-                _ntfy(
-                    ntfy_topic,
-                    f'GCP Budget {pct}% (${est_usd:.2f}/${budget_usd:.2f})',
-                    f'{machine_type} elapsed {elapsed_hr:.2f}h @ ~${rate:.2f}/h conservative.',
-                )
-
         if frac >= 0.95:
             _ntfy(
                 ntfy_topic,
-                f'GCP Budget Cap Hit (${est_usd:.2f})',
+                f'Watchdog: Budget Cap Hit (${est_usd:.2f})',
                 f'Powering off {machine_type} cleanly at 95% of ${budget_usd:.2f} cap.',
             )
             subprocess.run(['pkill', '-TERM', '-f', 'worker\\.py'], check=False)

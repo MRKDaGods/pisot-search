@@ -23,6 +23,6 @@ echo "=== Checking Python dependencies ==="
 python3 -c "import sympy, mpmath; print('sympy:', sympy.__version__, '| mpmath:', mpmath.__version__)"
 
 echo "=== Running Stage-1 LLL self-test ==="
-python3 "$PIPE_DIR/stage1_lll.py" --self-test
+python3 "$PIPE_DIR/pisot_solver.py" --self-test
 
 echo "=== Build & smoke-test complete ==="

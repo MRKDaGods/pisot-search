@@ -1,138 +1,79 @@
-# Pisot Trace −2 Minimality & Negative-Trace Prime Recurrence
+# Negative-Trace Pisot Minimality Search
 
-Computational and analytic research repository for the **negative-trace Pisot polynomial minimality problem**: determining the minimal degree $D(k)$ of an irreducible Pisot polynomial of trace $-k$ for $k = 1, 2, 3, \dots$, and discovering the structural pattern that governs it.
+Computational and analytic research into **minimal-degree irreducible Pisot polynomials of negative trace** ($-1, -2, -3, \dots$).
 
-## Epistemic Status: What Is Proved vs. Draft vs. Conjectured
+> **Live Cluster Dashboard:** https://d-day.github.io/pisot-search/dashboard.html
 
-To keep claims strictly separated:
+---
 
-| Claim | Status | Scope & Caveats |
+## Project Goal
+
+1. **Explore the near-integer prime recurrence:** Starting from McKee–Smyth's degree-16 trace $-1$ polynomial $P_1$, the recurrence
+   $$P_{k+1}(z) = [p_{2k+3}](z)[p_{2k+4}](z)P_k(z) - z A_k(z)[p_{2k+3} + p_{2k+4}](z)$$
+   produces trace $-k$ Pisot units whose dominant root $\beta_k$ sits **just above the integer $k + 1$** ($\beta_k - (k+1) \sim (k+1)^{-6}$), with degrees $16, 38, 72, 122, 188, \dots$
+2. **Find minimal polynomials & check uniqueness at trace −2:** Determine the minimal degree $D(k)$ for traces $-1, -2, -3, \dots$ — and for **trace −2**, settle whether $D(2) = 38$ and **whether $P_2(z)$ is unique** at degree 38.
+3. **Crush computational complexity until the structure is clear:** Drive down the exponential cost of enumerating and verifying candidates until either a counterexample appears or the tight obstructions reveal a general proof.
+
+---
+
+## What We've Proven (and What Remains Open)
+
+| Claim | Status | Scope & Reference |
 | :--- | :--- | :--- |
-| **$D(1) = 16$** (no Pisot number of *any* negative trace has degree $\le 15$; achieved by McKee–Smyth's $P_1$) | **Computer-assisted proof (draft, unrefereed)** | [`docs/trace-minus-1-proof/pisot-minimum.pdf`](docs/trace-minus-1-proof/pisot-minimum.pdf). Covers all degrees $d \le 15$, all traces $-k \le -1$, units and non-units. Independently replicated by two codebases and three exclusion tests (exact Sturm + Schur–Cohn + `python-flint` Arb/Acb). |
-| **Uniqueness of $P_1(z)$ at degree 16 (trace −1)** | **Unit-case certificate attached (`certificates/trace1_d16_certificate.json`); non-unit $d=16$ separate** | Our current `v0.3` pipeline unconditionally sweeps all 290 trace −1 unit tasks ($L \ge 1, d \le 16$), certifying 804/805 AM-GM simplices empty and uniquely recovering $P_1(z)$ ([`trace1_d16_certificate.json`](certificates/trace1_d16_certificate.json)). Earlier exhaustive project enumeration also reported uniqueness at $d=16$ (`docs/Pisot-family-conjecture.md` §2); non-units ($|c_0|\ge 2$) at $d=16$ are outside the unit-pipeline certificate. |
-| **Existence of trace $-k$ Pisot unit $P_k$ of degree $d_k = 3 + \sum_{j=1}^{2k+2}(p_j - 1)$** | **Inductive proof draft (awaiting independent review)** | [`docs/Pisot-prime-family-proof.md`](docs/Pisot-prime-family-proof.md). If verified, establishes the *upper bound* $D(k) \le d_k$ for all $k \ge 1$, not minimality. |
-| **$D(k) = d_k$ for $k \ge 2$** ($D(2) \stackrel{?}{=} 38$, $D(3) \stackrel{?}{=} 72$, $\dots$) | **Open conjecture** | [`docs/Pisot-family-conjecture.md`](docs/Pisot-family-conjecture.md). Minimality is open for every $k \ge 2$. |
-| **Trace −2 Stage-2 scan (`t <= 11` 100% complete, 5,086/5,086 survivors empty)** | **Partial computational search (exploration-grade, conditional)** | Compact partial certificate attached: [`certificates/trace2_partial_certificate.json`](certificates/trace2_partial_certificate.json). Covers **units ($|c_0|=1$) only**, under `caps_mode=certified` (conditional on `analysis/subagent1_cap_lp.py` LP bounds). `enum_q.c` uses `double` arithmetic with conservative margins (verified 0 false prunes on trace −1, but not yet ball-arithmetic certified). Non-units ($|c_0| \ge 2$) are a separate branch (`branch_b.py`). |
-
-## Research Goal & Long-Term Vision ($k = 1, 2, 3, \dots$)
-
-We conjecture that for every integer $k \ge 1$, the minimal degree $D(k)$ of a Pisot number of trace $-k$ is achieved by the prime-recurrence family $P_k$ (`docs/Pisot-family-conjecture.md`, `docs/Pisot-prime-family-proof.md`):
-
-$$D(k) \stackrel{?}{=} d_k = 3 + \sum_{j=1}^{2k+2} (p_j - 1) \qquad (16,\; 38,\; 72,\; 122,\; 188,\; \dots \text{ for } k = 1, 2, 3, 4, 5, \dots),$$
-
-where $P_{k+1}(z) = [p_{2k+3}](z)[p_{2k+4}](z)P_k(z) - z A_k(z)[p_{2k+3} + p_{2k+4}](z)$ and $P_k^*(z) - P_k(z) = z(z-1)\prod_{j=1}^{2k+2}[p_j](z)$.
-
-- **Base Case — Trace −1 ($D(1) = 16$):**
-  Our independently replicated computer-assisted proof draft ([`docs/trace-minus-1-proof/`](docs/trace-minus-1-proof/README.md) — [`pisot-minimum.pdf`](docs/trace-minus-1-proof/pisot-minimum.pdf), [`pisot-minimum-easier-to-read.pdf`](docs/trace-minus-1-proof/pisot-minimum-easier-to-read.pdf), [`pisot-minimum-charts.pdf`](docs/trace-minus-1-proof/pisot-minimum-charts.pdf), and replication scripts `enum.txt`/`filt.txt`/`pairs.txt`) proves that **no negative-trace Pisot number exists below degree 16**, matching the degree-16 McKee–Smyth witness ($\beta_1 \approx 2.015560585586$):
-  $$P_1(z) = z^{16} + z^{15} - z^{14} - 4z^{13} - 6z^{12} - 7z^{11} - 7z^{10} - 7z^9 - 6z^8 - 4z^7 - 2z^6 - z^5 + z^3 + 2z^2 + 2z + 1,$$
-  which satisfies $P_1^*(z) - P_1(z) = z(z-1)[2][3][5][7]$. Earlier project enumeration also reports $P_1$ as unique at degree 16 for trace $-1$ (re-verified for the `d16A` $L=1$ simplex by `stage1_lll.py --self-test`).
-- **Beyond Trace −2 ($k = 2, 3, \dots$):**
-  Trace $-2$ ($D(2) \stackrel{?}{=} 38$) is our first decisive test beyond $k = 1$, **not** the final target. Because naive enumeration explodes exponentially with degree ($d_3 = 72$, $d_4 = 122$, $\dots$), the deeper objective of exploring the first few cases ($k = 1, 2, 3, \dots$) is to identify **which exact algebraic/geometric inequalities become tight** and uncover a **structural pattern or general obstruction** capable of eliminating almost the entire search space across all $k$.
-
-## Key Guides
-
-- **[Fable Optimization Results (`docs/FABLE_OPTIMIZATION_RESULTS.md`)](docs/FABLE_OPTIMIZATION_RESULTS.md)** — `enum_q` **v0.4** breakthrough (merged from PR #1): unit-circle Toeplitz/Verblunsky moment bounds, Cohn–Kumar energy-LP majorants, and leaf factored AM-GM — **100×–1,000× faster at $t = 10$**, cutting per-$t$ growth from ~39× to ~6×–14× with verified `420/420` trace −1 parity.
-- **[Frontier AI Optimization Handoff (`docs/FABLE_OPTIMIZATION_HANDOFF.md`)](docs/FABLE_OPTIMIZATION_HANDOFF.md)** — Self-contained mathematical & algorithmic brief for frontier AI collaborators (e.g., Fable).
-- **[CPU Cluster Pilot & Scalability Guide (`docs/CLUSTER_PILOT.md`)](docs/CLUSTER_PILOT.md)** — Architecture rationale (why CPU cluster over GPU), build instructions, automated strong/weak scaling pilot benchmark (`cluster/pilot_bench.py`), and Slurm array-job deployment (`cluster/slurm_array.sbatch`).
-- **[Original Conjecture & Prime Recurrence (`docs/Pisot-family-conjecture.md`)](docs/Pisot-family-conjecture.md)** — Problem background, prime-recurrence family conjecture, and near-integer $\beta_k - (k+1) \sim (k+1)^{-6}$ phenomenon.
-- **[Prime Recurrence Construction Proof (`docs/Pisot-prime-family-proof.md`)](docs/Pisot-prime-family-proof.md)** — Inductive proof that every $P_k$ ($k \ge 1$) is an irreducible Pisot polynomial of trace $-k$ and degree $d_k$.
-- **[Mathematical Handoff (`docs/muse-handoff.md`)](docs/muse-handoff.md)** — Certified $L$-cap bounds, $\mathbb{Z}[\omega]$ integrality kills, and half-dimension pipeline derivation.
+| **$D(1) = 16$** (no negative-trace Pisot number has degree $\le 15$) | **Computer-assisted proof (draft, unrefereed)** | [`docs/trace-minus-1-proof/pisot-minimum.pdf`](docs/trace-minus-1-proof/pisot-minimum.pdf). Covers all $d \le 15$, all negative traces, units & non-units; independently replicated by two codebases and three exact checks. |
+| **Uniqueness of $P_1$ at $d = 16$ (trace −1)** | **Unit certificate attached** | [`certificates/trace1_d16_certificate.json`](certificates/trace1_d16_certificate.json) (290 unconditional unit tasks, 804/805 empty, uniquely recovers $P_1$). Non-units ($|c_0| \ge 2$) at $d=16$ are separate. |
+| **Existence & exact prime-product optimum** $d_k^{\text{prime}} = 3 + \sum_{j=1}^{r_*}(p_j - 1)$ | **Proof drafts (unrefereed)** | [`docs/ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) §1–2, [`docs/Pisot-prime-family-proof.md`](docs/Pisot-prime-family-proof.md), [`verdict.md`](muse-resume/handoff_verify/herglotz/verdict.md). Within $P^*-P = z(z-1)\prod_{p\in S}[p]$, existence holds iff $r + \sum 1/p > 2k+3$: matches $r_*=2k+2$ for $1 \le k \le 28$, **disproves** naive $r=2k+2$ for all $k \ge 29$ ($d_{29}^{\text{prime}} = 7{,}362$ vs $7{,}642$). |
+| **Prime-product minimizer counts: 1, 1, 3 at traces −1, −2, −3** | **Proof draft + exact verification** | [`docs/ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) §2. Proves uniqueness within the prime-product class at $k=1, 2$ and proves rigidity breaks at $k=3$, exhibiting two new irreducible $d=72$ trace $-3$ Pisot units ($U_1, U_2$). |
+| **Full $L = 1$ uniqueness ($k=1,2,3$)** | **Proof draft + exact sieve** | [`docs/ASTRA-Round-2.md`](docs/ASTRA-Round-2.md) §3 (`cyclo2.py`). Extends prime-product uniqueness to **all monic ($L=1$) unit denominators**: uniquely $P_1$ ($d\le 16$), uniquely **$P_2$ ($d\le 38$)**, and exactly 3 ($P_3, U_1, U_2$) at $d\le 72$. |
+| **Centered-conjugate expansion & Schwarz–Pick Blaschke bound** | **Analytic proof draft** | [`docs/ASTRA-Round-2.md`](docs/ASTRA-Round-2.md) §1 (from Drew's observation in [`ASTRA_ROUND2_BRIEF.md`](docs/ASTRA_ROUND2_BRIEF.md)). Proves $\alpha = k^{-1} - k^{-8} + O(k^{-12})$ via a single series $E_S(x)$ and a universal Blaschke bound $C \le L / (L + (\beta-1)^2(1-\beta^{-2}))$. |
+| **All-Pisot degree lower bound** $d > \frac{(k+\beta-\beta^{-1})^2}{2\log\beta} > \frac{k^2}{2\log(k+1)}$ | **Analytic proof draft** | [`docs/ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) §3. Holds for **all** Pisot numbers (units & non-units); immediately proves $\beta < 12$ and $|P(0)| \le 11$ for $k=2, d \le 37$. |
+| **Global minimality $D(k) = d_k^{\text{prime}}$ ($k \ge 2$) & trace −2 uniqueness** | **Open conjecture** | Global minimality over *all* Pisot polynomials ($L \ge 2$ and non-units) remains open for every $k \ge 2$. |
 
 ---
 
-## Current Consolidated Search Status (`v0.4`, Exploration-Grade Unit Scan)
+## Mathematical & Algorithmic Breakthroughs (By Model)
 
-Under `caps_mode=certified` (units $|c_0|=1$, $d \le 37$, conditional on the LP bounds in `analysis/subagent1_cap_lp.py`), consolidated across laptop + MUSE shards into `muse-resume/pipeline/stage2_results.jsonl`:
-
-| Half-degree $t$ | Degree $d$ | Tasks Completed | In Progress | AM-GM Survivors | Valid Trace −2 Pisot |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| $L = 1$ (exact) | $d = 37$ | Done (`Z[omega]` kill + LP) | — | 0 | **0** |
-| $2 \le t \le 8$ | $6\text{–}20$ | **161 / 161** (100%) | 0 | 0 | **0** |
-| $t = 9$ | $20\text{–}22$ | **26 / 26** (100%) | 0 | 29 done | **0** (all 29 certified empty) |
-| $t = 10$ | $22\text{–}24$ | **33 / 33** (100%) | 0 | 220 done | **0** (all 220 certified empty) |
-| $t = 11$ | $24\text{–}26$ | **34 / 34** (100%) | 0 | 4,837 done | **0** (all 4,837 certified empty) |
-
-- **All 5,086 AM-GM survivors** found to date (29 at $t=9$, 220 at $t=10$, 4,837 at $t=11$; per-task counts in [`certificates/trace2_partial_certificate.json`](certificates/trace2_partial_certificate.json)) are **100% certified empty** by exact LLL + branch-and-bound (`stage1_lll.py`, ~0.4 s each, 50-digit `mpmath` leaf verification). No simplex contains a lattice point. One $t=11$ simplex (`A11 d1 L2`, LLL box $4.3\times10^9$) exceeded the interval search budget and was settled by the same exact search with LP-pruned ranges (`method='lp'`, 1,906 nodes).
-- **$t = 10$ and $t = 11$ were run on a 12-thread desktop** with the unchanged `worker.py` (`--caps-mode certified`, 10–11 workers): $t=10$ took 19.4 minutes wall with `enum_q` v0.4 (29 open tasks, 8 resumed from v0.3 checkpoints); $t=11$ took 3.5 hours wall, the first 76 minutes with v0.4 and the rest with v0.5 (identical output lines by construction). See [`docs/FABLE_OPTIMIZATION_RESULTS.md`](docs/FABLE_OPTIMIZATION_RESULTS.md) §8–9.
-- **Exact controls pass:** `stage1_lll.py --self-test` recovers the unique `d16A` trace −1 Pisot polynomial in ~1.6 s; `bench_trace1.py` verifies `420/420` exact survivor parity with **0 false prunes**.
+| AI Model | Breakthrough | Impact |
+| :--- | :--- | :--- |
+| **MUSE** | Half-dimension $Q(y)$ pipeline, certified $L$-cap LP (`subagent1_cap_lp.py`), mod-2 & $\mathbb{Z}[\omega]$ integrality kills, exact ZZ fast filter, and the general-$m$ Herglotz family (`verdict.md`). | Established the search architecture, killed $L=1$ ($d=37$), and **disproved** the naive $r=2k+2$ formula for all $k \ge 29$. |
+| **Fable** | `enum_q` **v0.4** + **v0.5 certified affine tail penalty** ([`docs/FABLE_OPTIMIZATION_RESULTS.md`](docs/FABLE_OPTIMIZATION_RESULTS.md)): unit-circle Toeplitz/Verblunsky bounds, Cohn–Kumar Energy-LP majorants, leaf factored AM-GM, and an $O(1)$ Cauchy–Schwarz dual least-squares penalty on the dropped energy-LP tail ($k = n+1 \dots 2n-1$). | **~45× fewer nodes at $t=10$** (`v0.4`), plus an additional **`2.1×–3.2×` fewer nodes / `2.0×–2.2×` faster wall clock** (`v0.5` tail penalty; `B10 d1 L4: 112.2M → 40.1M` nodes), cutting per-$t$ growth from ~39× to ~10× (804/804 trace −1 parity). |
+| **GPT-6.3-Astra** | [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) & [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md): exact prime-product criterion ($r+\sum 1/p > 2k+3$), **full $L=1$ uniqueness** (1 / 1 / 3 at $d\le 16, 38, 72$ with two new $d=72$ trace −3 units), direct degree bound $d > k^2/(2\log(k+1))$, centered-conjugate Blaschke theorem, exact residue-moment Stage-1 verifier, and Odd Case B (`B1`) endpoint parity rule ($r_{-1} \ge (1+\mathbf{1}_{2\mid Q(0)})/|Q(0)|$). | Proved full $L=1$ uniqueness of $P_2$ through $d=38$, **effectively solved Stage 1** (`A11 d1 L2` in **0.03s**; all 5,086 trace −2 survivors excluded in **9.3s**), and cut `B1` survivors by **37%** (`1,877 / 5,086`) with a 1-line parity rule. |
+| **Gemini** | `v0.4.1` SIMD/cache hot-loop speedup (`1.34×`), `v0.5` Fourier-minorant mass-moment prefix prune (auto `L >= 7`, `1.5×` nodes), inline Astra Stage-1 integration, GCP Spot cluster automation + budget guard, and live mobile dashboard. | Enabled low-cost Spot cluster clearing (`t = 11` for ~$0.40) with live survivor/dead-Pisot telemetry and exact inline certification. |
 
 ---
 
-## Repository Layout
+## What We've Cleared Through Brute Force
 
-```text
-pisot-trace-minus2/
-├── README.md                          # Project overview, status, and quick start
-├── docs/
-│   ├── FABLE_OPTIMIZATION_HANDOFF.md  # Frontier-AI optimization brief (Euclidean tensor geometry, etc.)
-│   ├── CLUSTER_PILOT.md               # CPU cluster pilot & Slurm scaling guide
-│   ├── Pisot-family-conjecture.md     # Conjecture & prime-recurrence background
-│   └── muse-handoff.md                # Mathematical breakthroughs & half-dimension pipeline derivation
-├── cluster/
-│   ├── build_linux.sh                 # Portable Linux/HPC build & self-test script
-│   ├── pilot_bench.py                 # Automated multi-core CPU scalability pilot benchmark
-│   ├── slurm_array.sbatch             # Lock-free Slurm job-array template (sharded execution)
-│   └── requirements.txt               # Minimal Python dependencies (sympy, mpmath)
-├── analysis/                          # Certification, LP caps, benchmarks, and offline test suite
-│   ├── subagent1_cap_lp.py            # 39-poly Smyth LP strict-convexity caps + mod-2 resultant theorem
-│   ├── subagent2_lowL_hunt.py         # Low-L enumeration & LLL simplex sweeps
-│   ├── subagent3_nonunit.py           # Non-unit (|c0| >= 2) Herglotz/anti-Salem bounds
-│   ├── bench_intree_lb.py             # In-tree pruning speedup benchmarks
-│   └── test_patches.py                # Offline correctness & zero-false-prune test suite
-└── muse-resume/
-    └── pipeline/                      # Primary v0.3 half-dimension unit pipeline
-        ├── enum_q.c                   # C branch-and-bound enumerator for totally positive Q(y) on (0,4)
-        ├── stage2.py                  # Exact AM-GM + Phi_3 integrality filter & prefix-split manager
-        ├── stage1_lll.py              # Exact LLL + interval B&B Stage-1 residue-simplex certifier
-        ├── worker.py                  # Multi-core continuous work-stealing & sharded worker
-        ├── factor_branch.py           # Disjoint factor-branching driver for high-t tasks
-        ├── merge_results.py           # Atomic, deduplicated shard-merger with survivor verification
-        ├── bench_trace1.py            # Isolated trace -1 (D(1)=16) end-to-end benchmark & control
-        ├── stage2_results.jsonl       # Consolidated completed Stage-2 results (376 tasks)
-        └── stage2_checkpoint/         # Consolidated resumable split checkpoints (8 active tasks)
-```
+### Trace −1
+- **$d \le 15$ (all traces $\le -1$, units & non-units):** **100% cleared — 0 Pisot polynomials** ([`docs/trace-minus-1-proof/`](docs/trace-minus-1-proof/README.md)).
+- **$d \le 16$ (units $|c_0|=1$, unconditional $L \ge 1$):** **290 / 290 tasks cleared** — 804/805 AM-GM simplices empty, uniquely recovering $P_1(z)$ ([`certificates/trace1_d16_certificate.json`](certificates/trace1_d16_certificate.json)).
 
-> **Large legacy ledgers:** `muse-resume/old_racer/ledger.jsonl` and `muse-resume/race_new/ledger.jsonl` are excluded via `.gitignore` to keep the repository lightweight.
+### Trace −2 (Units $|c_0| = 1$, `caps_mode=certified`, exploration-grade `double` `enum_q`)
+| Half-degree $t$ | Degree $d$ | Tasks Cleared | AM-GM Survivors | Valid Trace −2 Pisot |
+| :--- | :--- | :--- | :--- | :--- |
+| $L = 1$ (exact) | $d = 37$ | **Complete** (`Z[omega]` + LP) | 0 | **0** |
+| $2 \le t \le 8$ | $6\text{–}20$ | **161 / 161** (100%) | 0 | **0** |
+| $t = 9$ | $20\text{–}22$ | **26 / 26** (100%) | 29 | **0** (all excluded) |
+| $t = 10$ | $22\text{–}24$ | **33 / 33** (100%) | 220 | **0** (all excluded; independently replicated in PR #2) |
+| $t = 11$ | $24\text{–}26$ | **34 / 34** (100%, GCP Spot, `$0.62`) | 4,837 | **0** (all 4,837 excluded) |
+| $t = 12$ | $26\text{–}28$ | Next (~`$3–$4` on `v0.5`) | — | — |
+
+*Scope notes:* $t \le 11$ (`254 / 254` tasks, **`5,086 / 5,086` survivors excluded**) closes **all unit degrees $d \le 25$** (plus `A11 d1` at $d = 26$). Non-units ($|c_0| \ge 2$) are a separate branch (`branch_b.py`); $L$-caps are conditional on `analysis/subagent1_cap_lp.py`. Pipeline modules: **Phase 1 `q_search.py`** (`enum_q.c` + `q_search_results.jsonl`) → **Phase 2 `pisot_solver.py`** (Astra exact verifier + LLL fallback).
 
 ---
 
-## Quick Start (Linux / WSL2 / HPC)
+## Documentation & Quick Start
 
-### 1. Build & Verify
+- **Active Docs:** [`ASTRA-Round-2.md`](docs/ASTRA-Round-2.md) · [`ASTRA_ROUND2_BRIEF.md`](docs/ASTRA_ROUND2_BRIEF.md) · [`ASTRA_RESULTS.md`](docs/ASTRA_RESULTS.md) · [`Pisot-family-conjecture.md`](docs/Pisot-family-conjecture.md) · [`Pisot-prime-family-proof.md`](docs/Pisot-prime-family-proof.md) · [`trace-minus-1-proof/`](docs/trace-minus-1-proof/README.md) · [`FABLE_OPTIMIZATION_RESULTS.md`](docs/FABLE_OPTIMIZATION_RESULTS.md) · [`CLUSTER_PILOT.md`](docs/CLUSTER_PILOT.md)
+- **Archive (Dead Ends & Old Handoffs):** [`docs/archive/README.md`](docs/archive/README.md)
 
 ```bash
+# Build enum_q (v0.5) and run self-tests
 bash cluster/build_linux.sh
+
+# Run Astra's exact residue-moment verifier on the partial certificate (~4.5s)
+python3 analysis/astra/verify.py certificates/trace2_partial_certificate.json
+
+# Run trace -1 parity benchmark (420/420 exact parity)
+cd muse-resume/pipeline && python3 bench_trace1.py
 ```
-
-Or manually:
-```bash
-cd muse-resume/pipeline
-gcc -O3 -march=native -o enum_q enum_q.c -lm
-python3 stage1_lll.py --self-test
-python3 bench_trace1.py
-```
-
-### 2. Run Locally or Sharded
-
-```bash
-cd muse-resume/pipeline
-
-# Single machine (4 CPU workers, stop after t=9):
-python3 worker.py --t-max 9 --caps-mode certified --workers 4 --window 6 --sub-timeout 120
-
-# Single machine (full search up to t=17):
-python3 worker.py --t-max 17 --caps-mode certified --workers 4 --window 6 --sub-timeout 120
-
-# Sharded across N nodes (zero overlap, A1/B0 twins kept paired):
-python3 worker.py --t-max 17 --caps-mode certified --workers 16 --window 18 --shard 0/8 --results-file results_0.jsonl
-
-# Atomically merge shard outputs:
-python3 merge_results.py -o stage2_results.jsonl stage2_results.jsonl results_*.jsonl
-```
-
-### 3. Run CPU Scalability Pilot
-
-```bash
-python3 cluster/pilot_bench.py --cores 1,2,4,8
-```
-See [`docs/CLUSTER_PILOT.md`](docs/CLUSTER_PILOT.md) for Slurm array submission and full cluster sizing.

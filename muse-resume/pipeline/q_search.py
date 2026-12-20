@@ -27,7 +27,7 @@ from sympy import Poly, symbols, ZZ
 z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
-CKPT_DIR = os.path.join(BASE, 'stage2_checkpoint')
+CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
 
 def ceiling(case, t, delta, L, trace_k=2):
     if case == 'A':
@@ -118,6 +118,10 @@ def amgm_filter(case, A, d, L, trace_k=2):
             return float(F0), float('inf'), False
         prod = mp.mpf(res) / mp.mpf(Lg) ** Dprime.degree()
         term = e * (1 / (mp.mpf(Lg) ** d * prod)) ** (mp.mpf(1) / e)
+        if g.all_coeffs() == [1, 1] and case == 'B' and d % 2 == 1 and res % 2 == 0:
+            # Astra Round-2 Odd Case B (B1) endpoint parity rule:
+            # P(-1) == P(1) == -Q(4) == Q(0) (mod 2) and P(-1) != 0 => |P(-1)| >= 2 when 2 | Q(0)
+            term = mp.mpf(2) / mp.mpf(res)
         if g.all_coeffs() == [1, 1, 1]:
             if not phi3_checked:
                 phi3_term = phi3_integrality_lb(case, A, D, _verified_div=True)
@@ -194,7 +198,7 @@ def whole_lb(Qc, case, delta, L, d, trace_k=2):
     P_rest = Fraction(disc * disc * Q0 ** a * Q4 ** b, L ** c)
     extra = Fraction(0)
     if delta:
-        extra += Fraction(1, Q0) if case == 'B' else Fraction(1, 2 * Q0)
+        extra += Fraction(2 if Q0 % 2 == 0 else 1, Q0) if case == 'B' else Fraction(1, 2 * Q0)
     if case == 'A':
         extra += Fraction(1, Q4) if not delta else Fraction(1, 2 * Q4)
     E = 2 * t
@@ -250,10 +254,21 @@ def filter_lines(case, t, delta, L, lines, trace_k=2):
             assert int(A.LC()) == L, (Qc, A)
             F0, lb, surv = amgm_filter(case, A, d, L, trace_k=trace_k)
             if surv:
-                survivors.append(
-                    {'Q': Qc,
-                     'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
-                     'F0': F0, 'LB': lb})
+                rec = {'Q': Qc,
+                       'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
+                       'F0': F0, 'LB': lb}
+                if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
+                    try:
+                        import pisot_solver
+                        lres = pisot_solver.certify_Q_simplex(
+                            case, delta, Qc, trace_k=trace_k, max_nodes=50000
+                        )
+                        rec['lll_status'] = lres['status']
+                        if lres['pisot_solutions']:
+                            rec['pisot_solutions'] = lres['pisot_solutions']
+                    except Exception:
+                        rec['lll_status'] = 'ERROR'
+                survivors.append(rec)
     return survivors, stats
 
 # ---------- enumeration with Q-cache dedupe + checkpoint ----------
@@ -343,10 +358,21 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
             assert int(A.LC()) == L, (Qc, A)
             F0, lb, surv = amgm_filter(case, A, d, L, trace_k=trace_k)
             if surv:
-                survivors.append(
-                    {'Q': Qc,
-                     'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
-                     'F0': F0, 'LB': lb})
+                rec = {'Q': Qc,
+                       'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
+                       'F0': F0, 'LB': lb}
+                if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
+                    try:
+                        import pisot_solver
+                        lres = pisot_solver.certify_Q_simplex(
+                            case, delta, Qc, trace_k=trace_k, max_nodes=50000
+                        )
+                        rec['lll_status'] = lres['status']
+                        if lres['pisot_solutions']:
+                            rec['pisot_solutions'] = lres['pisot_solutions']
+                    except Exception:
+                        rec['lll_status'] = 'ERROR'
+                survivors.append(rec)
         if checkpoint and (idx + 1) % batch == 0 and idx + 1 < len(lines):
             _atomic_write(ckpt, json.dumps(
                 {'case': case, 't': t, 'delta': delta, 'L': L,

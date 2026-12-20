@@ -2,7 +2,7 @@
 """End-to-end trace -1 (D(1) = 16) correctness & speedup benchmark.
 
 Runs completely isolated from trace -2 ledgers/checkpoints (no writes to
-stage2_results.jsonl, stage2_checkpoint/, or old_racer/ledger.jsonl).
+q_search_results.jsonl, q_search_checkpoint/, or old_racer/ledger.jsonl).
 
 Benchmarks:
   1. Stage-1 / L=1 control: verifies the unique d=16 trace -1 witness
@@ -63,13 +63,13 @@ def parse_enum_q_nodes(stderr):
 
 
 def bench_stage2(tasks, d_max, timeout):
-    import stage2
+    import q_search
     from stage1 import A_poly
 
     print('=== [1] Stage-1 / L=1 Trace -1 Controls ===')
     A1 = A_poly([2, 3, 5, 7])
-    c16 = stage2.amgm_filter('A', A1, 16, 1, trace_k=1)
-    c15 = stage2.amgm_filter('B', A1, 15, 1, trace_k=1)
+    c16 = q_search.amgm_filter('A', A1, 16, 1, trace_k=1)
+    c15 = q_search.amgm_filter('B', A1, 15, 1, trace_k=1)
     print(f'  d=16 Case A L=1 [2][3][5][7]: F0={c16[0]:.4f}, LB={c16[1]:.4f}, survivor={c16[2]}')
     print(f'  d=15 Case B L=1 [2][3][5][7]: F0={c15[0]:.4f}, LB={c15[1]:.4f}, survivor={c15[2]}')
     assert c16[2] is True and abs(c16[0] - 3.0) < 1e-12, f'Unexpected d16A control: {c16}'
@@ -83,21 +83,21 @@ def bench_stage2(tasks, d_max, timeout):
 
     for case, t, delta, L, d, ceil in tasks:
         t0 = time.time()
-        lines_raw, err_raw, _ = stage2._get_Q_lines(
+        lines_raw, err_raw, _ = q_search._get_Q_lines(
             t, L, ceil, timeout, use_cache=False, mode='RAW', trace_k=1
         )
         dc_raw = time.time() - t0
         t0f = time.time()
-        surv_raw, _ = stage2.filter_lines(case, t, delta, L, lines_raw, trace_k=1)
+        surv_raw, _ = q_search.filter_lines(case, t, delta, L, lines_raw, trace_k=1)
         df_raw = time.time() - t0f
 
         t1 = time.time()
-        lines_opt, err_opt, _ = stage2._get_Q_lines(
+        lines_opt, err_opt, _ = q_search._get_Q_lines(
             t, L, ceil, timeout, use_cache=False, mode=f'{case}{delta}', trace_k=1
         )
         dc_opt = time.time() - t1
         t1f = time.time()
-        surv_opt, _ = stage2.filter_lines(case, t, delta, L, lines_opt, trace_k=1)
+        surv_opt, _ = q_search.filter_lines(case, t, delta, L, lines_opt, trace_k=1)
         df_opt = time.time() - t1f
 
         n_raw = parse_enum_q_nodes(err_raw)
@@ -146,7 +146,7 @@ def bench_stage2(tasks, d_max, timeout):
     for case, t, delta, L in fb_cases:
         if degree_d(case, t, delta) > d_max or ceiling_tr1(case, t, delta, L) <= 0:
             continue
-        r_raw = stage2.run_case(
+        r_raw = q_search.run_case(
             case, t, delta, L, timeout=timeout, checkpoint=False,
             trace_k=1, d_max=d_max, mode_override='RAW'
         )

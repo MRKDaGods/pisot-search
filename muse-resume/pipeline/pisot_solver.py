@@ -12,8 +12,8 @@ For a given half-degree polynomial Q(y) (descending coeffs) and delta in {0, 1}:
      Pisot root verification.
 
 Usage:
-  python3 stage1_lll.py --self-test         # verify d16A (tr=-1) & d38A (tr=-2) controls
-  python3 stage1_lll.py --check-results     # certify every survivor in stage2_results.jsonl + checkpoints
+  python3 pisot_solver.py --self-test         # verify d16A (tr=-1) & d38A (tr=-2) controls
+  python3 pisot_solver.py --check-results     # certify every survivor in q_search_results.jsonl + checkpoints
 """
 import argparse, glob, json, os, sys, time
 from fractions import Fraction
@@ -22,7 +22,17 @@ import mpmath as mp
 BASE = os.path.dirname(os.path.abspath(__file__))
 if BASE not in sys.path:
     sys.path.insert(0, BASE)
-import stage2
+import q_search
+
+_ASTRA_DIR = os.path.abspath(os.path.join(BASE, '..', '..', 'analysis', 'astra'))
+_astra_verify = None
+if os.path.isdir(_ASTRA_DIR):
+    if _ASTRA_DIR not in sys.path:
+        sys.path.insert(0, _ASTRA_DIR)
+    try:
+        import verify as _astra_verify
+    except Exception:
+        _astra_verify = None
 
 
 def lll_reduce(B_cols, delta_lll=0.99):
@@ -71,19 +81,19 @@ def lll_reduce(B_cols, delta_lll=0.99):
     return B, U
 
 
-def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, method='interval'):
+def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use_astra=None):
     """Certify the Stage-1 residue simplex for a single Q(y) (descending integer coeffs).
 
-    method='interval' : branch-and-bound over the LLL-reduced box with interval pruning (default).
-    method='lp'       : same lattice and same exact leaf test, but the range of each coordinate
-                        is the LP min/max over the simplex slice (scipy/HiGHS, constraints relaxed
-                        by 1e-7 and ranges widened by 1e-6, so no lattice point is lost).  Slower
-                        per node, far fewer nodes: use it when the interval search exceeds its
-                        budget (a simplex whose LLL box is large but whose volume is O(1)).
+    When Astra's exact residue-moment verifier (analysis/astra/verify.py) is available and
+    enabled (default; disable via STAGE1_ASTRA=0 or use_astra=False), it runs first as an
+    exact necessary-condition fast path (~15-30ms, solving high-degree cyclotomic cases like
+    A11 d1 L2 in 25 prefixes vs >2M LLL nodes). Any unresolved candidate falls through to the
+    exact LLL + 50-digit mpmath root verifier.
 
     Returns dict:
       {
         'status': 'EMPTY' | 'FOUND' | 'BUDGET_EXCEEDED',
+        'method': 'astra_exact' | 'lll',
         'd': int, 'L': int, 'F0': float, 'lat_vol': float,
         'lll_box': int, 'bb_nodes': int, 'leaves_checked': int,
         'pisot_solutions': list of {'P_desc': [...], 'beta': float, 'next_mod': float},
@@ -92,12 +102,32 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, met
       }
     """
     t0 = time.time()
-    mp.mp.dps = dps
     t = len(Qc) - 1
     L = Qc[0]
-    d = stage2.degree_d(case, t, delta)
-    A_asc = stage2.reconstruct_A_coeffs(Qc, delta)  # len = 2t + 1 + delta = deg(A) + 1
+    d = q_search.degree_d(case, t, delta)
+    A_asc = q_search.reconstruct_A_coeffs(Qc, delta)  # len = 2t + 1 + delta = deg(A) + 1
     assert A_asc[0] == L and A_asc[-1] == L
+
+    if use_astra is None:
+        use_astra = (os.environ.get('STAGE1_ASTRA', '1') != '0')
+    if use_astra and _astra_verify is not None:
+        try:
+            unres, a_nodes, _ = _astra_verify.check(case, delta, Qc, k=trace_k, max_prefixes=2000)
+            if unres == 0:
+                a1 = A_asc[1]
+                F0_ex = (Fraction(2 * a1, L * L)
+                         - Fraction(2 * (trace_k + (1 if case == 'A' else 0)), L) - 1)
+                return {
+                    'status': 'EMPTY', 'method': 'astra_exact',
+                    'd': d, 'L': L, 'F0': float(F0_ex), 'lat_vol': 0.0,
+                    'lll_box': 0, 'bb_nodes': a_nodes, 'astra_prefixes': a_nodes,
+                    'leaves_checked': 0, 'pisot_solutions': [], 'simplex_points': 0,
+                    'elapsed': time.time() - t0,
+                }
+        except Exception:
+            pass  # fall through cleanly to exact LLL
+
+    mp.mp.dps = dps
 
     # Build D(z) coefficients ascending (length d + 1):
     #   Case B: D(z) = -z * A(z)
@@ -256,60 +286,6 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, met
             budget_hit = True
             return
         if k == dim:
-            leaf()
-            return
-        lo, hi = ord_ranges[k]
-        for val in range(lo, hi + 1):
-            ok = True
-            for j in range(dim + 1):
-                if cur[j] + G_flt[j][k] * val + rem_max[j][k + 1] <= -1e-6:
-                    ok = False
-                    break
-            if ok:
-                mv_ord[k] = val
-                for j in range(dim + 1):
-                    cur[j] += G_flt[j][k] * val
-                rec(k + 1)
-                for j in range(dim + 1):
-                    cur[j] -= G_flt[j][k] * val
-
-    def rec_lp(k):
-        """LP-pruned enumeration: exact range of coordinate k over the relaxed simplex slice."""
-        nonlocal bb_nodes, budget_hit
-        if budget_hit:
-            return
-        bb_nodes += 1
-        if bb_nodes > max_nodes:
-            budget_hit = True
-            return
-        if k == dim:
-            leaf()
-            return
-        A_ub = -G_np[:, k:]
-        b_ub = np.array(cur) + 1e-7
-        obj = np.zeros(dim - k); obj[0] = 1.0
-        bnd = [(None, None)] * (dim - k)
-        r_lo = linprog(obj, A_ub=A_ub, b_ub=b_ub, bounds=bnd, method='highs')
-        if r_lo.status == 2:          # infeasible slice
-            return
-        r_hi = linprog(-obj, A_ub=A_ub, b_ub=b_ub, bounds=bnd, method='highs')
-        if not (r_lo.success and r_hi.success):
-            # solver trouble: fall back to the (always valid) box range
-            lo, hi = ord_ranges[k]
-        else:
-            lo = max(ord_ranges[k][0], int(math.ceil(r_lo.x[0] - 1e-6)))
-            hi = min(ord_ranges[k][1], int(math.floor(r_hi.x[0] + 1e-6)))
-        for val in range(lo, hi + 1):
-            mv_ord[k] = val
-            for j in range(dim + 1):
-                cur[j] += G_flt[j][k] * val
-            rec_lp(k + 1)
-            for j in range(dim + 1):
-                cur[j] -= G_flt[j][k] * val
-
-    def leaf():
-        nonlocal leaves_checked, simplex_points
-        if True:
             leaves_checked += 1
             for j in range(dim + 1):
                 xj = c_vec[j] + sum(G_full_mp[j][r] * mv_ord[r] for r in range(dim))
@@ -343,17 +319,25 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, met
                 })
             return
 
-    if method == 'lp':
-        import math
-        import numpy as np
-        from scipy.optimize import linprog
-        G_np = np.array(G_flt)
-        rec_lp(0)
-    else:
-        rec(0)
+        lo, hi = ord_ranges[k]
+        for val in range(lo, hi + 1):
+            ok = True
+            for j in range(dim + 1):
+                if cur[j] + G_flt[j][k] * val + rem_max[j][k + 1] <= -1e-6:
+                    ok = False
+                    break
+            if ok:
+                mv_ord[k] = val
+                for j in range(dim + 1):
+                    cur[j] += G_flt[j][k] * val
+                rec(k + 1)
+                for j in range(dim + 1):
+                    cur[j] -= G_flt[j][k] * val
+
+    rec(0)
     status = 'BUDGET_EXCEEDED' if budget_hit else ('FOUND' if pisot_solutions else 'EMPTY')
     return {
-        'status': status, 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': lat_vol,
+        'status': status, 'method': 'lll', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': lat_vol,
         'lll_box': box_pts, 'bb_nodes': bb_nodes, 'leaves_checked': leaves_checked,
         'pisot_solutions': pisot_solutions, 'simplex_points': simplex_points,
         'elapsed': time.time() - t0,
@@ -386,36 +370,42 @@ def self_test():
     Q_d16 = _poly_mul(_poly_mul(Q3, Q5), Q7)
     Q_b9 = [3, -43, 253, -792, 1432, -1523, 934, -313, 51, -3]
     Q_b10 = [2, -33, 228, -860, 1937, -2679, 2258, -1119, 306, -41, 2]
+    Q_a11 = [2, -35, 261, -1086, 2774, -4511, 4691, -3058, 1195, -259, 27, -1]
 
-    print('=== stage1_lll.py Self-Test ===')
+    print('=== pisot_solver.py Self-Test ===')
     r16 = certify_Q_simplex('A', 1, Q_d16, trace_k=1)
-    print(f"  d16A (trace -1, L=1): status={r16['status']} pisot={len(r16['pisot_solutions'])} "
+    print(f"  d16A (trace -1, L=1): status={r16['status']} method={r16['method']} pisot={len(r16['pisot_solutions'])} "
           f"beta={r16['pisot_solutions'][0]['beta']:.6f} ({r16['elapsed']:.3f}s)")
     assert r16['status'] == 'FOUND' and len(r16['pisot_solutions']) == 1
     assert abs(r16['pisot_solutions'][0]['beta'] - 2.0155608) < 1e-5
 
     rb9 = certify_Q_simplex('B', 1, Q_b9, trace_k=2)
-    print(f"  B9 d1 L3 (d=21):      status={rb9['status']} box={rb9['lll_box']:,} "
-          f"leaves={rb9['leaves_checked']} ({rb9['elapsed']:.3f}s)")
+    print(f"  B9 d1 L3 (d=21):      status={rb9['status']} method={rb9['method']} "
+          f"nodes={rb9['bb_nodes']:,} ({rb9['elapsed']:.3f}s)")
     assert rb9['status'] == 'EMPTY'
 
     rb10 = certify_Q_simplex('B', 1, Q_b10, trace_k=2)
-    print(f"  B10 d1 L2 (d=23):     status={rb10['status']} box={rb10['lll_box']:,} "
-          f"leaves={rb10['leaves_checked']} ({rb10['elapsed']:.3f}s)")
+    print(f"  B10 d1 L2 (d=23):     status={rb10['status']} method={rb10['method']} "
+          f"nodes={rb10['bb_nodes']:,} ({rb10['elapsed']:.3f}s)")
     assert rb10['status'] == 'EMPTY'
+
+    ra11 = certify_Q_simplex('A', 1, Q_a11, trace_k=2)
+    print(f"  A11 d1 L2 (d=26):     status={ra11['status']} method={ra11['method']} "
+          f"nodes={ra11['bb_nodes']:,} ({ra11['elapsed']:.3f}s)")
+    assert ra11['status'] == 'EMPTY' and ra11['method'] == 'astra_exact'
     print('SELF-TEST PASSED!')
 
 
 def check_results():
     survs = []
-    res_path = os.path.join(BASE, 'stage2_results.jsonl')
+    res_path = os.path.join(BASE, 'q_search_results.jsonl')
     if os.path.exists(res_path):
         for ln in open(res_path):
             if not ln.strip(): continue
             r = json.loads(ln)
             for s in r.get('survivors', []):
                 survs.append(('done', r['case'], r['t'], r['delta'], r['L'], s))
-    for p in sorted(glob.glob(os.path.join(BASE, 'stage2_checkpoint', 'split_*.json'))):
+    for p in sorted(glob.glob(os.path.join(BASE, 'q_search_checkpoint', 'split_*.json'))):
         try: d = json.load(open(p))
         except Exception: continue
         for s in d.get('survivors', []):
@@ -424,11 +414,6 @@ def check_results():
     empty = found = budget = 0
     for i, (src, case, t, delta, L, s) in enumerate(survs, 1):
         res = certify_Q_simplex(case, delta, s['Q'], trace_k=2)
-        if res['status'] == 'BUDGET_EXCEEDED':
-            try:
-                res = certify_Q_simplex(case, delta, s['Q'], trace_k=2, method='lp')
-            except ImportError:   # scipy/numpy missing: reported as BUDGET_EXCEEDED below
-                pass
         if res['status'] == 'EMPTY': empty += 1
         elif res['status'] == 'FOUND': found += 1
         else: budget += 1

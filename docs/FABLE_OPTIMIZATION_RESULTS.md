@@ -274,29 +274,6 @@ upstream `stage2.py` fast filter: 420/420.
   Ledger rows of resumed tasks mix v0.3 and v0.4 nodes and CPU time.
 - Leaf count is now close to the survivor count: `B10 d1 L4` emitted 116 Q for 113 survivors.
 
-### $t=11$ ($d=24..26$): complete
-
-- 34/34 tasks, 3.5 hours wall in three worker runs (4,591 s with the v0.4 binary and
-  `--sub-timeout 300`, then 2,464 s and 5,647 s with the v0.5 binary of §9 and `--sub-timeout`
-  600 / 3600). The switch is output-neutral: v0.5 emits the same Q lines as v0.4 (§9). Ledger rows
-  therefore mix v0.4 and v0.5 node counts; the total is 10.3 B nodes and 36.5 CPU-hours.
-- The 300 s and 600 s sub-timeouts were too short for $t=11$: the hardest tasks spent a large share
-  of their CPU time in subtasks that timed out and were split (`B11 d1 L5` 39 timeouts, `B11 d1 L4`
-  24). With 3,600 s there were none. Use at least that for $t\ge11$.
-- **4,837 AM-GM survivors**: `B11 d1 L4` 2,750, `B11 d1 L5` 936, `B11 d1 L3` 654, `B11 d0 L5` 253,
-  `B11 d0 L4` 223, `B11 d0 L3` 8, `B11 d0 L6` 7, `B11 d1 L2` 4, `A11 d1 L2` 1, `A11 d1 L3` 1.
-  All certified empty by Stage 1; no simplex contains a lattice point. No trace $-2$ Pisot unit
-  with $d\le26$ (units, certified caps).
-- One simplex, `A11 d1 L2` with $Q=(y-1)(y^2-3y+1)(2y^8-27y^7+\dots+1)$, has an LLL box of
-  $4.3\times10^9$ points and exhausted the 2M-node interval search. `stage1_lll.certify_Q_simplex`
-  now has `method='lp'`: same lattice, same exact leaf test, coordinate ranges from LP min/max
-  over the simplex slice. It settles this case in 1,906 nodes (65 exact leaf checks, empty) and
-  agrees with the interval search on the d16A control and on 60 sampled survivors.
-  `generate_certificates.py` and `--check-results` fall back to it on `BUDGET_EXCEEDED`.
-- The survivor count grows fast (29, 220, 4,837 for $t=9,10,11$), almost all in case B. Stage 1
-  handles them at about 0.4 s each, so this is not yet a bottleneck, but the per-survivor records
-  now live in `certificates/trace2_survivor_certificates.jsonl` to keep the certificate small.
-
 ## 9. v0.5: tail penalty (the unknown coefficients cannot zero the next power sums)
 
 The energy bound of §3.2 drops the modes $k>n$ because their sign is known but their size is not.
@@ -366,4 +343,3 @@ unit of $t$ in this range. It is a constant-factor gain on top of v0.4, not a ch
 fit in 128 bits and the certificate's allowance grows with $\binom{2t}{t}^2$; both degrade silently
 (rows dropped, penalty reduced to zero) rather than unsoundly, but I have not measured the effect
 beyond $t=11$. `ENUM_Q_TAIL=0` restores the v0.4 tree.
-

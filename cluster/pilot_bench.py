@@ -126,7 +126,7 @@ def bench_worker_strong_scaling(core_counts):
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
             # Clean isolated tr1 checkpoint created by worker.py
-            tr1_ckpt = os.path.join(PIPE_DIR, 'stage2_checkpoint_tr1')
+            tr1_ckpt = os.path.join(PIPE_DIR, 'q_search_checkpoint_tr1')
             if os.path.isdir(tr1_ckpt):
                 shutil.rmtree(tr1_ckpt, ignore_errors=True)
     return results
@@ -181,56 +181,65 @@ def _fmt_usd(dollars):
 
 
 def build_trace2_clearance_table(nps_per_core_at_tref, t_ref, cluster_cores,
-                                 parallel_eff=0.90, growth_mid=20.0,
-                                 growth_lo=15.0, growth_hi=25.0,
-                                 cost_per_core_hr=None):
-    """Estimate wall time, CPU core-hours, and USD cost to clear each t=9..17 for trace -2 (v0.3, caps_mode=certified).
+                                 parallel_eff=0.90, growth_mid=12.0,
+                                 growth_lo=10.0, growth_hi=15.0,
+                                 cost_per_core_hr=None, measured_high_t=None):
+    """Estimate wall time, CPU core-hours, and USD cost to clear each t=10..17 for trace -2 (v0.4.1, caps_mode=certified).
 
-    Anchors:
-      - t=9  (measured complete in stage2_results.jsonl): 4.45e9 nodes
-      - t=10 (empirical from 4 completed + 8 active checkpoints): ~8.0e10 nodes (range 5e10..1.2e11)
-      - t>=11: geometric extrapolation by growth_mid (band [growth_lo, growth_hi]) per t.
-    Per-node cost scales approximately as (t / t_ref)^2 (Horner + root-finding work per node).
+    Anchors (pure v0.4 / v0.4.1 measured):
+      - t=10 (measured complete, 33/33 tasks): ~1.8e9 nodes (25 pure-v0.4 tasks = 1.36B + 8 resumed ~0.45B)
+      - t>=11: geometric extrapolation by growth_mid (default 12x/t, band [10x, 15x] matching Fable v0.4 measurements
+        of 6x at L=2, 9x at L=3, 14x at L=4, weighted by the L=4..6 peak).
+    If `measured_high_t` is provided, uses directly measured nodes/sec/core at high t instead of O(t^2) guesswork.
     """
     rows = []
-    nodes_t9 = 4.45e9
-    nodes_t10_mid = 8.0e10
-    nodes_t10_lo = 5.0e10
-    nodes_t10_hi = 1.2e11
-    # Typical cloud CPU pricing (e.g., AWS c7a/c7i, GCP c3): ~$0.012/core-hr Spot, ~$0.035/core-hr On-Demand
-    rate_spot = 0.012
+    nodes_t10_lo = 1.0e9
+    nodes_t10_mid = 1.3e9
+    nodes_t10_hi = 1.6e9
+    rate_spot = 0.010
     rate_ondemand = 0.035
 
-    for t in range(9, 18):
-        if t == 9:
-            n_lo = n_mid = n_hi = nodes_t9
-            basis = 'measured (26/26 done)'
-        elif t == 10:
+    ht_map = {r['t']: r['nodes_per_sec_per_core'] for r in (measured_high_t or [])}
+    ht_avg = (sum(ht_map.values()) / len(ht_map)) if ht_map else None
+
+    for t in range(10, 18):
+        if t == 10:
             n_lo, n_mid, n_hi = nodes_t10_lo, nodes_t10_mid, nodes_t10_hi
-            basis = 'empirical (8 ckpts + 4 done)'
+            basis = 'measured v0.4 (33/33 done)'
         else:
             p = t - 10
             n_lo = nodes_t10_lo * (growth_lo ** p)
             n_mid = nodes_t10_mid * (growth_mid ** p)
             n_hi = nodes_t10_hi * (growth_hi ** p)
-            basis = f'extrap ({growth_lo:.0f}-{growth_hi:.0f}x/t)'
+            basis = f'extrap v0.4 ({growth_lo:.0f}-{growth_hi:.0f}x/t)'
 
-        # Adjust per-core nodes/sec for O(t^2) work per node relative to t_ref
-        scale = (float(t_ref) / float(t)) ** 2
-        nps_core_t = max(nps_per_core_at_tref * scale, 1.0)
+        if t in ht_map:
+            nps_core_t = ht_map[t]
+        elif ht_avg is not None and t >= 11:
+            # Interpolate smoothly from measured t_ref to measured high-t average
+            frac = min(1.0, max(0.0, (t - t_ref) / max(15 - t_ref, 1)))
+            nps_core_t = nps_per_core_at_tref * (1.0 - frac) + ht_avg * frac
+        else:
+            nps_core_t = max(nps_per_core_at_tref * (float(t_ref) / float(t)), 1.0)
         eff_cluster_nps = nps_core_t * cluster_cores * parallel_eff
 
         core_hrs_mid = (n_mid / nps_core_t) / 3600.0
-        # Billable core-hours account for parallel efficiency loss
         billable_core_hrs_mid = core_hrs_mid / parallel_eff
         wall_lo = n_lo / eff_cluster_nps
         wall_mid = n_mid / eff_cluster_nps
         wall_hi = n_hi / eff_cluster_nps
 
         if cost_per_core_hr is not None:
+            usd_lo = (n_lo / eff_cluster_nps) * cluster_cores / 3600.0 * cost_per_core_hr
             usd_mid = billable_core_hrs_mid * cost_per_core_hr
-            cost_str = _fmt_usd(usd_mid)
-            cost_dict = {'rate_per_core_hr': cost_per_core_hr, 'est_usd_mid': round(usd_mid, 2)}
+            usd_hi = (n_hi / eff_cluster_nps) * cluster_cores / 3600.0 * cost_per_core_hr
+            cost_str = f'{_fmt_usd(usd_mid)} ({_fmt_usd(usd_lo)}..{_fmt_usd(usd_hi)})'
+            cost_dict = {
+                'rate_per_core_hr': cost_per_core_hr,
+                'est_usd_lo': round(usd_lo, 2),
+                'est_usd_mid': round(usd_mid, 2),
+                'est_usd_hi': round(usd_hi, 2),
+            }
         else:
             usd_spot = billable_core_hrs_mid * rate_spot
             usd_od = billable_core_hrs_mid * rate_ondemand
@@ -345,8 +354,8 @@ def main():
                     help='comma-separated core counts (e.g. 1,4,16,48,96); default powers of 2 up to nproc')
     ap.add_argument('--cluster-cores', type=int, default=0,
                     help='target total CPU cores in cluster for per-t clearance estimates (default: max tested cores)')
-    ap.add_argument('--growth', type=float, default=20.0,
-                    help='midpoint per-t node growth factor for t>=11 extrapolation (default 20.0)')
+    ap.add_argument('--growth', type=float, default=12.0,
+                    help='midpoint per-t node growth factor for t>=11 extrapolation (default 12.0 for v0.4)')
     ap.add_argument('--cost-per-core-hour', type=float, default=None,
                     help='exact USD per CPU core-hour on your cluster (default: shows Spot $0.012 .. On-Demand $0.035 range)')
     ap.add_argument('--high-t-sample', type=str, default='',
@@ -407,14 +416,15 @@ def main():
         clearance_table = build_trace2_clearance_table(
             nps_core, t_ref=args.t, cluster_cores=target_cores,
             parallel_eff=eff_frac, growth_mid=args.growth,
-            growth_lo=max(10.0, args.growth * 0.75),
+            growth_lo=max(8.0, args.growth * 0.83),
             growth_hi=args.growth * 1.25,
             cost_per_core_hr=args.cost_per_core_hour,
+            measured_high_t=high_t_results,
         )
 
         cost_hdr = (f'USD @ ${args.cost_per_core_hour:.3f}/c-h'
                     if args.cost_per_core_hour is not None else 'Est. USD (Spot..OD)')
-        print(f'\n=== Trace -2 Per-t Clearance & Cost Estimate ({target_cores} CPU cores, v0.3, caps_mode=certified) ===')
+        print(f'\n=== Trace -2 Per-t Clearance & Cost Estimate ({target_cores} CPU cores, v0.4.1, caps_mode=certified) ===')
         print(f"Measured @ t={args.t}: {best['nodes_per_sec_total']/1e6:.2f}M nodes/s "
               f"({nps_core/1e6:.2f}M/core, weak eff={best['weak_efficiency_pct']:.1f}%)")
         print(f"{'t':>3s} | {'deg d':>6s} | {'Est. Nodes':>10s} | {'Core-Hrs':>10s} | "

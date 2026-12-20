@@ -253,11 +253,11 @@ def branch_plan(case, t, delta, L, trace_k=2):
 
 def run_task_factored(case, t, delta, L, timeout=300, trace_k=2):
     """Execute a (case, t, delta, L) task via factor-branching using enum_q
-    and stage2.filter_lines (requires Linux enum_q binary + stage2 deps)."""
-    import stage2
+    and q_search.filter_lines (requires Linux enum_q binary + stage2 deps)."""
+    import q_search
     branches = branch_plan(case, t, delta, L, trace_k=trace_k)
     all_Q_lines = []
-    enum_q_bin = stage2.ENUM_Q
+    enum_q_bin = q_search.ENUM_Q
     env = dict(os.environ)
     # Q_rem has reduced (t_rem, L_rem), so enum_q must run in RAW mode!
     env['ENUM_Q_MODE'] = 'RAW'
@@ -285,7 +285,7 @@ def run_task_factored(case, t, delta, L, timeout=300, trace_k=2):
                 continue
             Q_full = poly_mul_desc(br['Q_S'], Qr)
             all_Q_lines.append(' '.join(map(str, Q_full)))
-    surv, stats = stage2.filter_lines(case, t, delta, L, all_Q_lines, trace_k=trace_k)
+    surv, stats = q_search.filter_lines(case, t, delta, L, all_Q_lines, trace_k=trace_k)
     return {'case': case, 't': t, 'delta': delta, 'L': L, 'trace_k': trace_k,
             'Q_count': len(all_Q_lines), 'survivors': surv, 'stats': stats}
 

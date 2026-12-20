@@ -140,10 +140,10 @@ def enumerate_factored(case, t, delta, L, F=DEFAULT_F, trace_k=2, timeout=3600, 
 
 
 def run_task_factored(case, t, delta, L, F=DEFAULT_F, trace_k=2, timeout=3600, verbose=False):
-    import stage2
+    import q_search
     t0 = time.time()
     lines, rows = enumerate_factored(case, t, delta, L, F, trace_k, timeout, verbose)
-    surv, stats = stage2.filter_lines(case, t, delta, L, lines, trace_k=trace_k)
+    surv, stats = q_search.filter_lines(case, t, delta, L, lines, trace_k=trace_k)
     return {'case': case, 't': t, 'delta': delta, 'L': L, 'trace_k': trace_k, 'F': list(F),
             'Q_count': len(lines), 'nodes_total': sum(r['nodes'] for r in rows),
             'branches': rows, 'survivors': surv, 'stats': stats,
@@ -152,7 +152,7 @@ def run_task_factored(case, t, delta, L, F=DEFAULT_F, trace_k=2, timeout=3600, v
 
 def check_task(case, t, delta, L, F=DEFAULT_F, trace_k=2, timeout=3600, verbose=True):
     """Parity: Stage-2 survivors of the factored run == survivors of the unfactored tree."""
-    import stage2
+    import q_search
     ceil = ceiling_frac(case, t, delta, L, trace_k)
     if ceil <= 0:
         return None
@@ -161,11 +161,11 @@ def check_task(case, t, delta, L, F=DEFAULT_F, trace_k=2, timeout=3600, verbose=
                                    {'ENUM_Q_MODE': f'{case}{delta}', 'ENUM_Q_TRACE': str(trace_k)},
                                    timeout)
     tu = time.time() - t0
-    surv_u, _ = stage2.filter_lines(case, t, delta, L, lines_u, trace_k=trace_k)
+    surv_u, _ = q_search.filter_lines(case, t, delta, L, lines_u, trace_k=trace_k)
     t1 = time.time()
     lines_f, rows = enumerate_factored(case, t, delta, L, F, trace_k, timeout)
     tf = time.time() - t1
-    surv_f, _ = stage2.filter_lines(case, t, delta, L, lines_f, trace_k=trace_k)
+    surv_f, _ = q_search.filter_lines(case, t, delta, L, lines_f, trace_k=trace_k)
     su = sorted(tuple(s['Q']) for s in surv_u)
     sf = sorted(tuple(s['Q']) for s in surv_f)
     nodes_f = sum(r['nodes'] for r in rows)
