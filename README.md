@@ -31,6 +31,7 @@ where $P_{k+1}(z) = [p_{2k+3}](z)[p_{2k+4}](z)P_k(z) - z A_k(z)[p_{2k+3} + p_{2k
 
 ## Key Guides
 
+- **[GPT-6.3-Astra Breakthrough Handoff (`docs/ASTRA_HANDOFF.md`)](docs/ASTRA_HANDOFF.md)** — Primary handoff for next-generation AI collaborators: synthesizes Fable's `v0.4` breakthroughs, forensic findings from all 249 $t \le 10$ AM-GM survivors (including the `|Q(1)| = 1` slab law & sterile $L \ge 6$ compute peak), and five high-ambition proof/counterexample targets (general-$k$ analytic bounds, Energy-LP-coupled $L$-caps, $y=1$ dual-basis enumeration, and non-unit counterexample hunting).
 - **[Fable Optimization Results (`docs/FABLE_OPTIMIZATION_RESULTS.md`)](docs/FABLE_OPTIMIZATION_RESULTS.md)** — `enum_q` **v0.4** breakthrough (merged from PR #1): unit-circle Toeplitz/Verblunsky moment bounds, Cohn–Kumar energy-LP majorants, and leaf factored AM-GM — **100×–1,000× faster at $t = 10$**, cutting per-$t$ growth from ~39× to ~6×–14× with verified `420/420` trace −1 parity.
 - **[Frontier AI Optimization Handoff (`docs/FABLE_OPTIMIZATION_HANDOFF.md`)](docs/FABLE_OPTIMIZATION_HANDOFF.md)** — Self-contained mathematical & algorithmic brief for frontier AI collaborators (e.g., Fable).
 - **[CPU Cluster Pilot & Scalability Guide (`docs/CLUSTER_PILOT.md`)](docs/CLUSTER_PILOT.md)** — Architecture rationale (why CPU cluster over GPU), build instructions, automated strong/weak scaling pilot benchmark (`cluster/pilot_bench.py`), and Slurm array-job deployment (`cluster/slurm_array.sbatch`).
