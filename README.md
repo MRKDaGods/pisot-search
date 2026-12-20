@@ -53,9 +53,10 @@ Computational and analytic research into **minimal-degree irreducible Pisot poly
 | $2 \le t \le 8$ | $6\text{–}20$ | **161 / 161** (100%) | 0 | **0** |
 | $t = 9$ | $20\text{–}22$ | **26 / 26** (100%) | 29 | **0** (all excluded) |
 | $t = 10$ | $22\text{–}24$ | **33 / 33** (100%) | 220 | **0** (all excluded; independently replicated in PR #2) |
-| $t = 11$ | $24\text{–}26$ | Running on GCP Spot | In progress | **0** so far |
+| $t = 11$ | $24\text{–}26$ | **34 / 34** (100%, GCP Spot, `$0.62`) | 4,837 | **0** (all 4,837 excluded) |
+| $t = 12$ | $26\text{–}28$ | Next (~`$3–$4` on `v0.5`) | — | — |
 
-*Scope notes:* $t \le 10$ covers all unit degrees $d \le 23$ plus part of $d = 24$ (Case B $d=24, \delta=0$ sits at $t=11$); completing $t = 11$ closes all unit degrees through $d = 25$. Non-units ($|c_0| \ge 2$) are a separate branch (`branch_b.py`); $L$-caps are conditional on `analysis/subagent1_cap_lp.py`. All 250 saved candidates (`t <= 10` + `A11 d1 L2`) are independently excluded in exact arithmetic by [`analysis/astra/verify.py`](analysis/astra/verify.py).
+*Scope notes:* $t \le 11$ (`254 / 254` tasks, **`5,086 / 5,086` survivors excluded**) closes **all unit degrees $d \le 25$** (plus `A11 d1` at $d = 26$). Non-units ($|c_0| \ge 2$) are a separate branch (`branch_b.py`); $L$-caps are conditional on `analysis/subagent1_cap_lp.py`. Pipeline modules: **Phase 1 `q_search.py`** (`enum_q.c` + `q_search_results.jsonl`) → **Phase 2 `pisot_solver.py`** (Astra exact verifier + LLL fallback).
 
 ---
 

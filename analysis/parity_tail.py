@@ -9,7 +9,7 @@ discriminant.  So switching the penalty off must not change the output at all:
 
 The comparison is done with ENUM_Q_LEAF_FACTORED=0, where the leaf sets are large (thousands of
 Q per task at t = 9..10), which makes it a much sharper zero-false-prune test than comparing
-Stage-2 survivors.  Every recorded Stage-2 survivor in stage2_results.jsonl for the tested
+Stage-2 survivors.  Every recorded Stage-2 survivor in q_search_results.jsonl for the tested
 tasks is also checked to be present.
 
 Usage:
@@ -48,7 +48,7 @@ def run(t, L, ceil, mode, trace_k, tail, e1=None):
 
 def recorded_survivors():
     out = {}
-    path = os.path.join(PIPE, 'stage2_results.jsonl')
+    path = os.path.join(PIPE, 'q_search_results.jsonl')
     if os.path.exists(path):
         for ln in open(path):
             if ln.strip():
@@ -59,8 +59,8 @@ def recorded_survivors():
 
 
 def check(case, t, delta, L, trace_k=2, shared=False, e1=None, rec=None):
-    import stage2
-    ceil = stage2.ceiling(case, t, delta, L, trace_k=trace_k)
+    import q_search
+    ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
     if ceil <= 0:
         return None
     mode = 'A1B0' if shared else f'{case}{delta}'

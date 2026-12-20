@@ -24,8 +24,8 @@ import urllib.request
 from fractions import Fraction
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-RESULTS = os.path.join(BASE, 'stage2_results.jsonl')
-CKPT_DIR = os.path.join(BASE, 'stage2_checkpoint')
+RESULTS = os.path.join(BASE, 'q_search_results.jsonl')
+CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
 
 CLAIMED = [(22, 6, 9), (25, 9, 10), (28, 9, 12), (30, 11, 13), (32, 11, 13),
            (34, 12, 14), (35, 13, 14), (36, 13, 15), (37, 14, 15)]

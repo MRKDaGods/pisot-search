@@ -5,9 +5,9 @@ from fractions import Fraction
 root = r'C:\Users\Drew\.mt\scratch\2026-12-19-hello-neon-i-am-working-e0b9e98d\muse-resume\pisot-trace-minus2-resume'
 
 print('=== 1. PIPELINE LEDGER & CHECKPOINTS ===')
-p_res = os.path.join(root, 'pipeline', 'stage2_results.jsonl')
+p_res = os.path.join(root, 'pipeline', 'q_search_results.jsonl')
 rows = [json.loads(ln) for ln in open(p_res) if ln.strip()]
-print(f'stage2_results.jsonl: {len(rows)} rows')
+print(f'q_search_results.jsonl: {len(rows)} rows')
 keys = [(r['case'], r['t'], r['delta'], r['L']) for r in rows]
 print(f'  unique keys: {len(set(keys))}, duplicates: {len(keys) - len(set(keys))}')
 print(f'  total Q_count: {sum(r["Q_count"] for r in rows)}, total survivors: {sum(len(r["survivors"]) for r in rows)}')
@@ -19,7 +19,7 @@ for r in split_rows:
     if r['split'].get('timeouts', 0) > 0:
         print('   [had timeouts]', (r['case'], r['t'], r['delta'], r['L']), r['split'], 'Q=', r['Q_count'])
 
-ckpt_dir = os.path.join(root, 'pipeline', 'stage2_checkpoint')
+ckpt_dir = os.path.join(root, 'pipeline', 'q_search_checkpoint')
 for fn in sorted(glob.glob(os.path.join(ckpt_dir, 'split_*.json'))):
     st = json.load(open(fn))
     print(f'  active ckpt {os.path.basename(fn)}: done={st["subtasks_done"]}, queue={len(st["queue"])}, splits={st["splits"]}, timeouts={st["timeouts"]}, pending_atomic={len(st["pending_atomic"])}, Q={st["Q_count"]}, nodes={st["nodes_total"]}')
@@ -115,8 +115,8 @@ if new_comp - old_comp:
     only_new_cases = Counter(ledgers['RACE_NEW'][k]['case'] for k in (new_comp - old_comp))
     print(f'  Completed ONLY in RACE_NEW (not synced back to OLD_RACER!): {dict(only_new_cases)}')
 
-# 4. Verify whole_lb() exact formula in stage2.py numerically for content=1 and content=2, A/B, delta=0/1!
-print('\n=== 4. VERIFY stage2.py whole_lb() EXACTNESS ===')
+# 4. Verify whole_lb() exact formula in q_search.py numerically for content=1 and content=2, A/B, delta=0/1!
+print('\n=== 4. VERIFY q_search.py whole_lb() EXACTNESS ===')
 def reconstruct_A_asc(Qc, delta):
     t = len(Qc) - 1
     A = [0]*(2*t + 1)
@@ -220,7 +220,7 @@ for m, S, req, lo, hi in CASES:
     assert lo <= math.ceil(e2_min) and hi >= math.floor(e2_max), 'RANGE BUG!'
 
 rows_sorted = sorted(rows, key=lambda r: r['elapsed'], reverse=True)
-print('\nTop 15 slowest tasks in stage2_results.jsonl:')
+print('\nTop 15 slowest tasks in q_search_results.jsonl:')
 for r in rows_sorted[:15]:
     c, t, d, L = r['case'], r['t'], r['delta'], r['L']
     print(f'  ({c}, t={t}, d={d}, L={L:2d}) ceil={r["ceiling"]:4.1f} Q={r["Q_count"]:7d} elapsed={r["elapsed"]:7.1f}s hit={r.get("qcache_hit", False)} stats={r.get("stats")}')

@@ -5,8 +5,8 @@ bench_trace1.py covers every trace -1 task with t <= 6.  This script extends the
 zero-false-prune gate to larger t by comparing, on full tasks or on E1 slices
 (enum_q prefix arguments), the Stage-2 survivor set obtained from
 
-    ENUM_Q_MODE=RAW   (case-independent prunes only)      + stage2.filter_lines
-    ENUM_Q_MODE=<A0|A1|B0|B1|A1B0>  (all in-tree prunes)  + stage2.filter_lines
+    ENUM_Q_MODE=RAW   (case-independent prunes only)      + q_search.filter_lines
+    ENUM_Q_MODE=<A0|A1|B0|B1|A1B0>  (all in-tree prunes)  + q_search.filter_lines
 
 The two survivor sets must be identical: every in-tree prune only removes Q that the
 exact Stage-2 filter rejects anyway.
@@ -48,8 +48,8 @@ def run(t, L, ceil, mode, trace_k, e1=None, extra_env=None):
 
 
 def check(case, t, delta, L, trace_k=2, e1=None, shared=False):
-    import stage2
-    ceil = stage2.ceiling(case, t, delta, L, trace_k=trace_k)
+    import q_search
+    ceil = q_search.ceiling(case, t, delta, L, trace_k=trace_k)
     if ceil <= 0:
         return None
     mode = 'A1B0' if shared else f'{case}{delta}'
@@ -58,8 +58,8 @@ def check(case, t, delta, L, trace_k=2, e1=None, shared=False):
     v03, n_v03, t_v03 = run(t, L, ceil, mode, trace_k, e1,
                             {'ENUM_Q_VB': '0', 'ENUM_Q_LEAF_FACTORED': '0'})
     assert set(opt) <= set(v03) <= set(raw), 'OPT output must be a subset of v0.3 and RAW output'
-    s_raw, _ = stage2.filter_lines(case, t, delta, L, raw, trace_k=trace_k)
-    s_opt, _ = stage2.filter_lines(case, t, delta, L, opt, trace_k=trace_k)
+    s_raw, _ = q_search.filter_lines(case, t, delta, L, raw, trace_k=trace_k)
+    s_opt, _ = q_search.filter_lines(case, t, delta, L, opt, trace_k=trace_k)
     a = sorted(tuple(s['Q']) for s in s_raw)
     b = sorted(tuple(s['Q']) for s in s_opt)
     assert a == b, f'SURVIVOR MISMATCH {(case, t, delta, L, trace_k, e1, mode)}: RAW={a} OPT={b}'

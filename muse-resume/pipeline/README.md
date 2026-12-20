@@ -12,7 +12,7 @@ LB 6.834974 -> 7.680274 > F0=7. Stage-1 lattice certification unnecessary.
 Independent cross-check: LP lattice enumeration of the d37 simplex also
 completed with 0 points (2824 nodes, AM-GM rows on; slack 1e-6 and 1e-9).
 
-Generalization implemented in stage2.amgm_filter: if Phi_3 | A,
+Generalization implemented in q_search.amgm_filter: if Phi_3 | A,
 delta=omega*D'(omega) in Z[omega], r=P(omega)/delta real>0 forces
 r in (1/gcd(delta coeffs))Z, pair >= 2/gcd; replaces Phi_3 AM-GM term by
 max of the two. Case A A2: delta=-3omega, bound 2/3 = AM-GM term, no gain
@@ -38,7 +38,7 @@ only by trace ceiling >0.
 enum_q.c: derivative-chain enumeration of Q, roots in (0,4), e1<ceiling,
 e_k in (1/L)Z, Newton/Maclaurin/future-product prunes. Numeric margins:
 root separation 1e-8, sign-interval epsilon 1e-7 (exploration-grade).
-stage2.py: reconstruct A, exact F0, AM-GM + Phi_3 integrality filter
+q_search.py: reconstruct A, exact F0, AM-GM + Phi_3 integrality filter
 (exact resultants/factorization via sympy; slow per Q under contention).
 
 Counts (both cases, all delta, L>=2): t<=5 complete except B t5 delta1
@@ -55,7 +55,7 @@ before t~17 is feasible. Pilot is exhaustive only to about t<=7-8.
 ## Launch (main agent, single worker, resumable)
   cd ~/workspace/pisot-trace-minus2/pipeline && nice -n 5 python3 worker.py --t-max 17
 Conditional on unverified large-L caps add --assume-large-L-caps.
-Progress: progress_pipeline.txt. Results: stage2_results.jsonl (resume
+Progress: progress_pipeline.txt. Results: q_search_results.jsonl (resume
 skips completed (case,t,delta,L)). Checkpointed Stage-1 LP enumeration:
 stage1_lp.py d37B|d38A|d16A <budget-sec> (resume via checkpoint JSON).
 
@@ -71,13 +71,13 @@ AM-GM/residue constraints), not brute force.
 - worker.py --caps-mode none|claimed|weaker|large. claimed/weaker/large
   are CONDITIONAL (caps unproven as stated; weaker = own Smyth LP).
   Default none = unconditional.
-- stage2.py: exact mod-2 filter case B even d: 2|Q(0); delta=0: 2|Q(4).
+- q_search.py: exact mod-2 filter case B even d: 2|Q(0); delta=0: 2|Q(4).
   Proved, unconditional.
-- stage2.py fast pre-filter (2026-12-19): sound whole-polynomial AM-GM
+- q_search.py fast pre-filter (2026-12-19): sound whole-polynomial AM-GM
   bound via exact disc(Q)/Q(0)/Q(4) (Bareiss), rel. margin 1e-9 + exact
   rational margin-zone comparison; sympy factored filter only for
   near-survivors. Integer-convolution A reconstruction. A1/B0 share Q
-  enumeration via stage2_checkpoint/q_*.txt cache (dropped after B0);
+  enumeration via q_search_checkpoint/q_*.txt cache (dropped after B0);
   per-task batch checkpoint ckpt_*.json (batch=2000) resumes mid-task
   (next_index/survivors/stats) without re-filtering or re-enumerating.
   B t7 delta1: L4 870s->16.8s, L5 1824s->31.6s incl. enumeration.
@@ -92,17 +92,17 @@ Old racer unchanged 1 worker; pipeline 1 worker.
 
 ## Update 2026-12-19 enum_q timeout crash fix (split subtasks)
 Crash: A t9 delta1 L5 (ceiling 27/2) enum_q exceeded 3600s whole-task
-timeout; subprocess.TimeoutExpired unhandled in stage2._get_Q_lines.
+timeout; subprocess.TimeoutExpired unhandled in q_search._get_Q_lines.
 Fix, no whole-task timeout can stall/crash the worker now:
 - enum_q.c: optional prefix ranges e1lo e1hi e2lo e2hi e3lo e3hi on
   E_k=L*e_k (hi=0=inf). Disjoint prefix specs partition the Q set exactly.
-- stage2.py: EnumTimeout exception; legacy _get_Q_lines raises it instead
+- q_search.py: EnumTimeout exception; legacy _get_Q_lines raises it instead
   of crashing. Split machinery: initial queue = one subtask per E1 value
   (descending); process_one_subtask runs ONE subtask with sub_timeout
   (default 120s); on timeout the spec splits in half (E1, then E2, then
   E3) and re-queues; atomic (E1,E2,E3 exact) timeouts recorded in
   pending_atomic and skipped, never fatal. Every completed subtask is
-  checkpointed (stage2_checkpoint/split_<key>.json + qparts_<key>/*.txt,
+  checkpointed (q_search_checkpoint/split_<key>.json + qparts_<key>/*.txt,
   atomic writes); resume replays queue/aggregates exactly. A1/B0 qcache
   assembled from parts on completion; B0 cache-hit path preserved.
 - worker.py: round-robin window (--window 4) over pending tasks ordered
@@ -110,7 +110,7 @@ Fix, no whole-task timeout can stall/crash the worker now:
   proceed while B t9 etc. make progress (no head-of-line blocking).
   Per-task exceptions logged, task re-queued, worker continues.
   --max-subtasks N for bounded tests; state checkpointed on pause.
-Restart (preserves stage2_results.jsonl completed tasks):
+Restart (preserves q_search_results.jsonl completed tasks):
   cd ~/workspace/pisot-trace-minus2/pipeline && nice -n 5 python3 worker.py --t-max 17 --caps-mode weaker --window 4 --sub-timeout 120
 
 ## Update 2026-12-20 enum_q v0.4 (moment + energy bounds, leaf factored AM-GM)
@@ -122,7 +122,7 @@ Full write-up, proofs and measurements: docs/FABLE_OPTIMIZATION_RESULTS.md.
 - Same CLI, same output format; emitted Q lines are a subset of v0.3's that contains every
   Stage-2 survivor, so existing split checkpoints and A1/B0 qcaches remain valid.
 - B9 d1 L4: 313.1M -> 8.4M nodes, 5191 -> 19 Q. B10 d1 L2 completes in 4 s (1.15M nodes).
-- Gates: bench_trace1.py (420/420, and 804/804 with --d-max 16), stage1_lll.py --self-test,
+- Gates: bench_trace1.py (420/420, and 804/804 with --d-max 16), pisot_solver.py --self-test,
   analysis/test_patches.py, analysis/test_v04_bounds.py, analysis/parity_slices.py.
 - factor_branch2.py + ENUM_Q_F / ENUM_Q_S: experimental fixed-factor mode. Parity-checked,
   but it does not reduce nodes (S = {} keeps ~70% of the tree); not wired into worker.py.

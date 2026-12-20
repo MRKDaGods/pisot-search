@@ -27,7 +27,7 @@ from sympy import Poly, symbols, ZZ
 z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENUM_Q = os.path.join(BASE, 'enum_q')
-CKPT_DIR = os.path.join(BASE, 'stage2_checkpoint')
+CKPT_DIR = os.path.join(BASE, 'q_search_checkpoint')
 
 def ceiling(case, t, delta, L, trace_k=2):
     if case == 'A':
@@ -255,8 +255,8 @@ def filter_lines(case, t, delta, L, lines, trace_k=2):
                        'F0': F0, 'LB': lb}
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
                     try:
-                        import stage1_lll
-                        lres = stage1_lll.certify_Q_simplex(
+                        import pisot_solver
+                        lres = pisot_solver.certify_Q_simplex(
                             case, delta, Qc, trace_k=trace_k, max_nodes=50000
                         )
                         rec['lll_status'] = lres['status']
@@ -359,8 +359,8 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
                        'F0': F0, 'LB': lb}
                 if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
                     try:
-                        import stage1_lll
-                        lres = stage1_lll.certify_Q_simplex(
+                        import pisot_solver
+                        lres = pisot_solver.certify_Q_simplex(
                             case, delta, Qc, trace_k=trace_k, max_nodes=50000
                         )
                         rec['lll_status'] = lres['status']

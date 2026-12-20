@@ -20,7 +20,7 @@
 #
 # After completion, merge all shards atomically:
 #   cd muse-resume/pipeline
-#   python3 merge_results.py -o stage2_results.jsonl stage2_results.jsonl results_shard_*.jsonl
+#   python3 merge_results.py -o q_search_results.jsonl q_search_results.jsonl results_shard_*.jsonl
 
 set -euo pipefail
 
@@ -38,8 +38,8 @@ PIPE_DIR="$REPO_ROOT/muse-resume/pipeline"
 RESULTS_OUT="$PIPE_DIR/results_shard_${SHARD_ID}of${NUM_SHARDS}.jsonl"
 
 # Pre-seed shard results file with existing consolidated completions so already-done tasks are skipped
-if [ ! -f "$RESULTS_OUT" ] && [ -f "$PIPE_DIR/stage2_results.jsonl" ]; then
-  cp "$PIPE_DIR/stage2_results.jsonl" "$RESULTS_OUT"
+if [ ! -f "$RESULTS_OUT" ] && [ -f "$PIPE_DIR/q_search_results.jsonl" ]; then
+  cp "$PIPE_DIR/q_search_results.jsonl" "$RESULTS_OUT"
 fi
 
 echo "[$(date -Is)] Host=$(hostname) Shard=${SHARD_ID}/${NUM_SHARDS} Workers=${WORKERS} Caps=${CAPS_MODE}"

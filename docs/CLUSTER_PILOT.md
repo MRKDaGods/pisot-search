@@ -4,13 +4,13 @@
 
 Your assumption is **100% right**: this pipeline is a textbook **CPU cluster** workload, not a GPU workload.
 
-| Property | `enum_q.c` + `stage2.py` / `stage1_lll.py` | CPU Cluster Fit | GPU Cluster Fit |
+| Property | `enum_q.c` + `q_search.py` / `pisot_solver.py` | CPU Cluster Fit | GPU Cluster Fit |
 | :--- | :--- | :--- | :--- |
 | **Control flow** | Deep recursive DFS (`rec`) with 6 early-exit `continue` prunes and variable-length Newton-bisection loops (`0..40` iters) | **Excellent** (high single-thread IPC, branch predictor) | **Poor** (severe warp divergence across threads) |
 | **Arithmetic** | Exact `__int128` (`EW_n`, `AU_n`) + IEEE-754 `double` + `log`/`exp` | **Native & fast** | Slow FP64 on consumer GPUs; no native `__int128` |
 | **Memory footprint** | **< 5 MB per core** (fits entirely in L1/L2 cache!) | **Zero memory bottleneck** (scales to 64–192 cores/node) | Underutilizes HBM bandwidth |
 | **Parallelism** | Embarrassingly parallel across disjoint `(case, t, delta, L)` shards + prefix-split `(E1, E2, E3)` subtasks | **Near-linear scaling** across thousands of CPU cores | Requires full rewrite to BFS/frontier GPU kernel |
-| **Post-filtering** | Exact SymPy resultants + LLL (`stage1_lll.py`, `mpmath` 50-digit) | **Native** | Host-CPU bound anyway |
+| **Post-filtering** | Exact SymPy resultants + LLL (`pisot_solver.py`, `mpmath` 50-digit) | **Native** | Host-CPU bound anyway |
 
 **Bottom line:** High-clock x86-64 / ARM64 CPU nodes (e.g. AMD EPYC, Intel Xeon, AWS `c7a`/`c7i`/`c8g`) give the best nodes/sec per dollar with zero code rewrite.
 
@@ -29,7 +29,7 @@ pip install -r cluster/requirements.txt
 bash cluster/build_linux.sh
 ```
 
-This builds `muse-resume/pipeline/enum_q`, verifies `sympy`/`mpmath`, and runs `stage1_lll.py --self-test`.
+This builds `muse-resume/pipeline/enum_q`, verifies `sympy`/`mpmath`, and runs `pisot_solver.py --self-test`.
 
 ### Step 2: Run the Automated CPU Scalability Pilot
 
@@ -56,7 +56,7 @@ A JSON report is saved to `cluster/pilot_results/pilot_<timestamp>.json` contain
 The pipeline is designed for **lock-free horizontal scaling** across nodes on a shared filesystem (NFS / Lustre / GPFS):
 
 - **Deterministic sharding (`--shard I/N`):** Hash-partitions `(case, t, delta, L)` tasks into $N$ disjoint buckets while keeping `A1` and `B0` twins in the **exact same shard** (preserving `qcache` reuse).
-- **Zero file collisions:** Each task writes its own `stage2_checkpoint/split_<case>_t<t>_d<delta>_L<L>.json` and `qparts_<key>/*.txt` atomically. Passing `--results-file results_shard_${ID}of${N}.jsonl` gives each array task an isolated output ledger.
+- **Zero file collisions:** Each task writes its own `q_search_checkpoint/split_<case>_t<t>_d<delta>_L<L>.json` and `qparts_<key>/*.txt` atomically. Passing `--results-file results_shard_${ID}of${N}.jsonl` gives each array task an isolated output ledger.
 - **Preemption / wall-time safety:** Every subtask (`--sub-timeout 120`, typically 1–120 s) is checkpointed atomically on disk. If a Slurm job hits `--time` or gets preempted, resubmitting the exact same shard resumes cleanly with at most ~2 minutes of lost work per core.
 
 ### Submitting a Pilot Cluster Run
@@ -75,10 +75,10 @@ Once shards finish (or mid-run at any checkpoint):
 cd muse-resume/pipeline
 
 # 1. Atomically merge & deduplicate all shard JSONLs (verifies zero survivor conflicts)
-python3 merge_results.py -o stage2_results.jsonl stage2_results.jsonl results_shard_*.jsonl
+python3 merge_results.py -o q_search_results.jsonl q_search_results.jsonl results_shard_*.jsonl
 
 # 2. Certify any newly discovered AM-GM survivors with exact LLL + interval B&B
-python3 stage1_lll.py --check-results
+python3 pisot_solver.py --check-results
 
 # 3. Print compact progress snapshot
 python3 watch_status.py --once

@@ -9,7 +9,7 @@
   [4] Controls: the witnesses P1 (d=16, trace -1), P2 (d=38, trace -2) and the L=2, d=36
       near-miss are never pruned by the Toeplitz or energy-LP bounds at any prefix level.
   [5] Leaf factored AM-GM: |D'(w)| formula and the coarse factored bound are consistent with
-      stage2.amgm_filter (bound <= exact factored bound; equality when the remainder is
+      q_search.amgm_filter (bound <= exact factored bound; equality when the remainder is
       irreducible).
   [6] v0.5 tail penalty: the power sums c_{p+1..2p+1} are affine in the unknown coefficients
       (checked against the true values at 40 digits), and the energy bound minus the
@@ -217,8 +217,8 @@ def test_controls():
 
 
 def test_leaf_factored(trials=60):
-    print(f'[5] leaf factored AM-GM vs stage2.amgm_filter: {trials} reducible Q ...')
-    import stage2
+    print(f'[5] leaf factored AM-GM vs q_search.amgm_filter: {trials} reducible Q ...')
+    import q_search
     from sympy import Poly, symbols, factor_list, ZZ
     yy = symbols('y')
     rnd = random.Random(3)
@@ -234,17 +234,17 @@ def test_leaf_factored(trials=60):
             Q = _mul(Q, hs[m])
         t = len(Q) - 1; L = Q[0]
         case = rnd.choice('AB'); dl = rnd.choice((0, 1)); isA = 1 if case == 'A' else 0
-        if stage2.disc_Q(Q) == 0:
+        if q_search.disc_Q(Q) == 0:
             continue
-        d = stage2.degree_d(case, t, dl)
-        A = stage2.reconstruct_A(Q, dl)
-        F0, lb_exact, _ = stage2.amgm_filter(case, A, d, L, trace_k=2)
+        d = q_search.degree_d(case, t, dl)
+        A = q_search.reconstruct_A(Q, dl)
+        F0, lb_exact, _ = q_search.amgm_filter(case, A, d, L, trace_k=2)
         if lb_exact is None or lb_exact == float('inf'):
             continue
         # coarse factored bound: cyclotomic h_m (deg <= 3) dividing Q split off, rest one block
         Qp = Poly(Q, yy, domain=ZZ)
         dQ = Qp.diff()
-        w = stage2.whole_lb(Q, case, dl, L, d)
+        w = q_search.whole_lb(Q, case, dl, L, d)
         P_rest = mp.mpf(w[3].numerator) / mp.mpf(w[3].denominator)
         lfix = mp.mpf(0); terms = mp.mpf(0); efix = 0
         for m, h in hs.items():

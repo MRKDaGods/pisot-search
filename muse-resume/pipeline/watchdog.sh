@@ -60,7 +60,7 @@ while true; do
 
   if [ -f "$PROG_FILE" ] && grep -q "pipeline_done" "$PROG_FILE" 2>/dev/null; then
     log "Pipeline reported pipeline_done! Sending completion alert and exiting."
-    ntfy_alert "Pisot DONE!" "Laptop shard $SHARD finished! Check stage2_results.jsonl."
+    ntfy_alert "Pisot DONE!" "Laptop shard $SHARD finished! Check q_search_results.jsonl."
     break
   fi
 

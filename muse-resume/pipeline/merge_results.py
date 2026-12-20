@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Safely merge two or more stage2_results.jsonl files from sharded machines.
+"""Safely merge two or more q_search_results.jsonl files from sharded machines.
 
 Deduplicates by (case, t, delta, L), verifies any overlapping keys agree on
 survivors, sorts cleanly by (t, L, case, delta), and writes atomically.
 
 Usage:
-  python3 merge_results.py -o stage2_results.jsonl laptop_results.jsonl muse_results.jsonl
+  python3 merge_results.py -o q_search_results.jsonl laptop_results.jsonl muse_results.jsonl
 """
 import argparse, json, os
 
@@ -49,7 +49,7 @@ def merge_jsonl(input_paths, output_path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('-o', '--output', required=True, help='output merged JSONL path')
-    ap.add_argument('inputs', nargs='+', help='input stage2_results.jsonl files')
+    ap.add_argument('inputs', nargs='+', help='input q_search_results.jsonl files')
     args = ap.parse_args()
     stats = merge_jsonl(args.inputs, args.output)
     print(f"Merged {len(args.inputs)} files -> {args.output}: "

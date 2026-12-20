@@ -2,7 +2,7 @@
 """Targeted Counterexample Hunter for Negative-Trace Pisot Minimality (D(k) ?= d_k).
 
 STRICTLY SEPARATE FROM EXHAUSTIVE PROOF LEDGERS:
-  Does NOT write to stage2_results.jsonl or stage2_checkpoint/.
+  Does NOT write to q_search_results.jsonl or q_search_checkpoint/.
   Focuses exclusively on the empirical high-density survivor hot zone observed
   across all 249 t <= 10 survivors:
     - Cases: B1 (100% of t<=10 survivors) and optionally A1
@@ -11,7 +11,7 @@ STRICTLY SEPARATE FROM EXHAUSTIVE PROOF LEDGERS:
       of observed t<=10 survivors where F0 was in [0.375, 1.500])
 
 A single verified Pisot polynomial of degree d < d_k refutes D(k) = d_k!
-Every AM-GM survivor found is immediately certified by stage1_lll.py (50-digit
+Every AM-GM survivor found is immediately certified by pisot_solver.py (50-digit
 mpmath) and triggers an urgent ntfy alert if a valid Pisot polynomial is found.
 
 Usage:
@@ -37,8 +37,8 @@ ENUM_Q = os.path.join(PIPE_DIR, 'enum_q')
 OUT_DIR = os.path.join(ROOT, 'cluster', 'hunt_results')
 sys.path.insert(0, PIPE_DIR)
 
-import stage2
-import stage1_lll
+import q_search
+import pisot_solver
 
 # Conjectured minimal degrees d_k = 3 + sum_{j=1}^{2k+2} (p_j - 1)
 CONJECTURED_DK = {1: 16, 2: 38, 3: 72, 4: 122, 5: 188, 6: 270}
@@ -95,11 +95,11 @@ def _run_e1_slice(job):
         lines = []
         nodes = 0
 
-    surv, _ = stage2.filter_lines(case, t, delta, L, lines, trace_k=trace_k)
+    surv, _ = q_search.filter_lines(case, t, delta, L, lines, trace_k=trace_k)
     pisot_hits = []
     lll_summary = {'empty': 0, 'found': 0, 'budget': 0}
     for s in surv:
-        res = stage1_lll.certify_Q_simplex(
+        res = pisot_solver.certify_Q_simplex(
             case, delta, s['Q'], trace_k=trace_k, max_nodes=max_lll_nodes
         )
         if res['status'] == 'EMPTY':

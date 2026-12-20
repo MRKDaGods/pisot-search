@@ -175,19 +175,19 @@ def test_enum_q_controls():
 # TEST 3: Verify syntax & key symbols across all modified Python & C files
 # ---------------------------------------------------------------------------
 def test_scripts_syntax_and_flags():
-    print('\n[TEST 3] Verifying syntax & feature hooks across stage2.py, worker.py, ledger_driver.py, factor_branch.py, enum_q.c...')
+    print('\n[TEST 3] Verifying syntax & feature hooks across q_search.py, worker.py, ledger_driver.py, factor_branch.py, enum_q.c...')
     for rel in [
-        os.path.join('pipeline', 'stage2.py'),
+        os.path.join('pipeline', 'q_search.py'),
         os.path.join('pipeline', 'worker.py'),
         os.path.join('pipeline', 'factor_branch.py'),
         os.path.join('pipeline', 'bench_trace1.py'),
         os.path.join('pipeline', 'merge_results.py'),
-        os.path.join('pipeline', 'stage1_lll.py'),
+        os.path.join('pipeline', 'pisot_solver.py'),
         os.path.join('old_racer', 'ledger_driver.py'),
     ]:
         src = open(os.path.join(MUSE, rel)).read()
         compile(src, rel, 'exec')
-    s2 = open(os.path.join(MUSE, 'pipeline', 'stage2.py')).read()
+    s2 = open(os.path.join(MUSE, 'pipeline', 'q_search.py')).read()
     wk = open(os.path.join(MUSE, 'pipeline', 'worker.py')).read()
     ld = open(os.path.join(MUSE, 'old_racer', 'ledger_driver.py')).read()
     eq = open(os.path.join(MUSE, 'pipeline', 'enum_q.c')).read()
@@ -196,7 +196,7 @@ def test_scripts_syntax_and_flags():
     assert "trace_k=2" in s2 and "ENUM_Q_TRACE" in s2
     assert "--workers" in wk and "FIRST_COMPLETED" in wk
     assert "ProcessPoolExecutor" in wk or "ThreadPoolExecutor" in wk
-    assert "--trace-k" in wk and "stage2_results_tr" in wk and "--shard" in wk
+    assert "--trace-k" in wk and "q_search_results_tr" in wk and "--shard" in wk
     assert "--only-m19-a" in ld and "--m19-first" in ld and "EARLY_PROOF_COMPLETE" in ld
     assert "schur04_log" in eq and "u_tail_" in eq and "e1_amgm" in eq and "ENUM_Q_TRACE" in eq
     assert "cur_q0_floor" in eq and "t_log_t" in eq and "emit_solution" in eq

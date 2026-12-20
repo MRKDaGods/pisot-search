@@ -4,7 +4,7 @@ __pycache__/
 *.tmp
 
 # Large append-only search ledgers (kept on disk, excluded from git history;
-# small pipeline/stage2_results.jsonl and split checkpoints ARE tracked)
+# small pipeline/q_search_results.jsonl and split checkpoints ARE tracked)
 muse-resume/old_racer/ledger.jsonl
 muse-resume/race_new/ledger.jsonl
 
@@ -27,7 +27,7 @@ muse-resume/pipeline/watchdog.pid
 muse-resume/pipeline/STOP_WATCHDOG
 muse-resume/pipeline/status_live.json
 muse-resume/pipeline/*.zip
-muse-resume/pipeline/stage2_results_shard*.jsonl
+muse-resume/pipeline/q_search_results_shard*.jsonl
 cluster/pilot_results/
 cluster/hunt_results/
 slurm-*.out

@@ -12,8 +12,8 @@ For a given half-degree polynomial Q(y) (descending coeffs) and delta in {0, 1}:
      Pisot root verification.
 
 Usage:
-  python3 stage1_lll.py --self-test         # verify d16A (tr=-1) & d38A (tr=-2) controls
-  python3 stage1_lll.py --check-results     # certify every survivor in stage2_results.jsonl + checkpoints
+  python3 pisot_solver.py --self-test         # verify d16A (tr=-1) & d38A (tr=-2) controls
+  python3 pisot_solver.py --check-results     # certify every survivor in q_search_results.jsonl + checkpoints
 """
 import argparse, glob, json, os, sys, time
 from fractions import Fraction
@@ -22,7 +22,7 @@ import mpmath as mp
 BASE = os.path.dirname(os.path.abspath(__file__))
 if BASE not in sys.path:
     sys.path.insert(0, BASE)
-import stage2
+import q_search
 
 _ASTRA_DIR = os.path.abspath(os.path.join(BASE, '..', '..', 'analysis', 'astra'))
 _astra_verify = None
@@ -104,8 +104,8 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     t0 = time.time()
     t = len(Qc) - 1
     L = Qc[0]
-    d = stage2.degree_d(case, t, delta)
-    A_asc = stage2.reconstruct_A_coeffs(Qc, delta)  # len = 2t + 1 + delta = deg(A) + 1
+    d = q_search.degree_d(case, t, delta)
+    A_asc = q_search.reconstruct_A_coeffs(Qc, delta)  # len = 2t + 1 + delta = deg(A) + 1
     assert A_asc[0] == L and A_asc[-1] == L
 
     if use_astra is None:
@@ -372,7 +372,7 @@ def self_test():
     Q_b10 = [2, -33, 228, -860, 1937, -2679, 2258, -1119, 306, -41, 2]
     Q_a11 = [2, -35, 261, -1086, 2774, -4511, 4691, -3058, 1195, -259, 27, -1]
 
-    print('=== stage1_lll.py Self-Test ===')
+    print('=== pisot_solver.py Self-Test ===')
     r16 = certify_Q_simplex('A', 1, Q_d16, trace_k=1)
     print(f"  d16A (trace -1, L=1): status={r16['status']} method={r16['method']} pisot={len(r16['pisot_solutions'])} "
           f"beta={r16['pisot_solutions'][0]['beta']:.6f} ({r16['elapsed']:.3f}s)")
@@ -398,14 +398,14 @@ def self_test():
 
 def check_results():
     survs = []
-    res_path = os.path.join(BASE, 'stage2_results.jsonl')
+    res_path = os.path.join(BASE, 'q_search_results.jsonl')
     if os.path.exists(res_path):
         for ln in open(res_path):
             if not ln.strip(): continue
             r = json.loads(ln)
             for s in r.get('survivors', []):
                 survs.append(('done', r['case'], r['t'], r['delta'], r['L'], s))
-    for p in sorted(glob.glob(os.path.join(BASE, 'stage2_checkpoint', 'split_*.json'))):
+    for p in sorted(glob.glob(os.path.join(BASE, 'q_search_checkpoint', 'split_*.json'))):
         try: d = json.load(open(p))
         except Exception: continue
         for s in d.get('survivors', []):

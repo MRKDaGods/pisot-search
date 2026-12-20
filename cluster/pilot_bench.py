@@ -126,7 +126,7 @@ def bench_worker_strong_scaling(core_counts):
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
             # Clean isolated tr1 checkpoint created by worker.py
-            tr1_ckpt = os.path.join(PIPE_DIR, 'stage2_checkpoint_tr1')
+            tr1_ckpt = os.path.join(PIPE_DIR, 'q_search_checkpoint_tr1')
             if os.path.isdir(tr1_ckpt):
                 shutil.rmtree(tr1_ckpt, ignore_errors=True)
     return results

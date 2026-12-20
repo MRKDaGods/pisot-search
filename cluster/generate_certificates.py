@@ -4,7 +4,7 @@
 Produces two compact, self-contained JSON certificates under certificates/:
   1. trace1_d16_certificate.json
      Complete unconditional unit-case (|c0| = 1, L >= 1, d <= 16) trace -1 search
-     using the current v0.3 tooling (enum_q + stage2.py + stage1_lll.py), plus
+     using the current v0.3 tooling (enum_q + q_search.py + pisot_solver.py), plus
      RAW-vs-OPT zero-false-prune parity verification on all 222 d <= 15 tasks.
      Verifies 0 trace -1 Pisot units for d <= 15 and exactly 1 unique trace -1
      Pisot unit at d = 16 (McKee-Smyth's P_1).
@@ -35,8 +35,8 @@ PIPE_DIR = os.path.join(ROOT, 'muse-resume', 'pipeline')
 CERT_DIR = os.path.join(ROOT, 'certificates')
 sys.path.insert(0, PIPE_DIR)
 
-import stage2
-import stage1_lll
+import q_search
+import pisot_solver
 
 
 def sha256_file(path):
@@ -73,19 +73,19 @@ def degree_d(case, t, delta):
 
 def _run_tr1_task(task):
     case, t, delta, L, d, ceil, check_raw = task
-    lines_opt, err_opt, _ = stage2._get_Q_lines(
+    lines_opt, err_opt, _ = q_search._get_Q_lines(
         t, L, ceil, 180, use_cache=False, mode=f'{case}{delta}', trace_k=1
     )
-    surv_opt, _ = stage2.filter_lines(case, t, delta, L, lines_opt, trace_k=1)
+    surv_opt, _ = q_search.filter_lines(case, t, delta, L, lines_opt, trace_k=1)
     n_opt = _parse_nodes(err_opt)
 
     n_raw = None
     q_raw = None
     if check_raw:
-        lines_raw, err_raw, _ = stage2._get_Q_lines(
+        lines_raw, err_raw, _ = q_search._get_Q_lines(
             t, L, ceil, 180, use_cache=False, mode='RAW', trace_k=1
         )
-        surv_raw, _ = stage2.filter_lines(case, t, delta, L, lines_raw, trace_k=1)
+        surv_raw, _ = q_search.filter_lines(case, t, delta, L, lines_raw, trace_k=1)
         s_raw = sorted(s['Q'] for s in surv_raw)
         s_opt = sorted(s['Q'] for s in surv_opt)
         if s_raw != s_opt:
@@ -104,7 +104,7 @@ def _run_tr1_task(task):
 
 
 def _certify_one_survivor(item):
-    res = stage1_lll.certify_Q_simplex(
+    res = pisot_solver.certify_Q_simplex(
         item['case'], item['delta'], item['Q'], trace_k=item['trace_k']
     )
     return {
@@ -187,7 +187,7 @@ def build_trace1_certificate(workers):
         'generated_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'git_commit': git_head(),
         'enum_q_c_sha256': sha256_file(os.path.join(PIPE_DIR, 'enum_q.c')),
-        'stage1_lll_py_sha256': sha256_file(os.path.join(PIPE_DIR, 'stage1_lll.py')),
+        'pisot_solver_py_sha256': sha256_file(os.path.join(PIPE_DIR, 'pisot_solver.py')),
         'scope': {
             'trace': -1,
             'degrees': 'd <= 16',
@@ -218,14 +218,40 @@ def build_trace1_certificate(workers):
     return cert
 
 
-def build_trace2_partial_certificate(workers, cert_max_t=10):
+def _coverage_caveat(coverage_by_t):
+    def rng(ts):
+        return f't = {ts[0]}' if len(ts) == 1 else f't = {ts[0]}..{ts[-1]}'
+    full, partial, none = [], [], []
+    for t in sorted(int(k) for k in coverage_by_t):
+        c = coverage_by_t[str(t)]
+        if c['expected_tasks'] == 0:
+            continue
+        if c['completed_tasks'] == c['expected_tasks']:
+            full.append(t)
+        elif c['completed_tasks'] or c['in_progress_tasks']:
+            partial.append(t)
+        else:
+            none.append(t)
+    parts = []
+    if full:
+        n = sum(coverage_by_t[str(t)]['completed_tasks'] for t in full)
+        parts.append(f'{rng(full)} is 100% complete ({n}/{n} tasks)')
+    for t in partial:
+        c = coverage_by_t[str(t)]
+        parts.append(f"t = {t} is {c['completed_tasks']}/{c['expected_tasks']} complete (+{c['in_progress_tasks']} in progress)")
+    if none:
+        parts.append(f'{rng(none)} not started')
+    return 'Incomplete search: ' + ', '.join(parts) + '.'
+
+
+def build_trace2_partial_certificate(workers, cert_max_t=11):
     t0 = time.time()
-    res_path = os.path.join(PIPE_DIR, 'stage2_results.jsonl')
+    res_path = os.path.join(PIPE_DIR, 'q_search_results.jsonl')
     rows = [json.loads(l) for l in open(res_path) if l.strip()]
     done_map = {(r['case'], r['t'], r['delta'], r['L']): r for r in rows}
 
     ckpts = {}
-    for p in sorted(glob.glob(os.path.join(PIPE_DIR, 'stage2_checkpoint', 'split_*.json'))):
+    for p in sorted(glob.glob(os.path.join(PIPE_DIR, 'q_search_checkpoint', 'split_*.json'))):
         d = json.load(open(p))
         ckpts[(d['case'], d['t'], d['delta'], d['L'])] = d
 
@@ -260,16 +286,26 @@ def build_trace2_partial_certificate(workers, cert_max_t=10):
             'amgm_survivors_in_progress': sum(len(ckpts[k].get('survivors', [])) for k in prog_keys),
         }
 
-    # Collect all AM-GM survivors (completed + active checkpoints) and certify via stage1_lll
+    # Collect all AM-GM survivors (completed + active checkpoints) and certify via pisot_solver
     amgm_items = []
+    precached_results = []
     for r in rows:
         for s in r.get('survivors', []):
-            amgm_items.append({
-                'source': 'completed',
-                'case': r['case'], 't': r['t'], 'delta': r['delta'],
-                'L': r['L'], 'd': degree_d(r['case'], r['t'], r['delta']),
-                'Q': s['Q'], 'F0': s['F0'], 'LB': s['LB'], 'trace_k': 2,
-            })
+            if s.get('lll_status') == 'EMPTY' and not s.get('pisot_solutions'):
+                precached_results.append({
+                    'source': 'completed',
+                    'case': r['case'], 't': r['t'], 'delta': r['delta'],
+                    'L': r['L'], 'd': degree_d(r['case'], r['t'], r['delta']),
+                    'Q': s['Q'], 'F0': s['F0'], 'LB': s['LB'],
+                    'status': 'EMPTY', 'pisot_solutions': [],
+                })
+            else:
+                amgm_items.append({
+                    'source': 'completed',
+                    'case': r['case'], 't': r['t'], 'delta': r['delta'],
+                    'L': r['L'], 'd': degree_d(r['case'], r['t'], r['delta']),
+                    'Q': s['Q'], 'F0': s['F0'], 'LB': s['LB'], 'trace_k': 2,
+                })
     for k, ck in sorted(ckpts.items()):
         if k[1] > cert_max_t:
             continue
@@ -281,17 +317,18 @@ def build_trace2_partial_certificate(workers, cert_max_t=10):
                 'Q': s['Q'], 'F0': s['F0'], 'LB': s['LB'], 'trace_k': 2,
             })
 
-    print(f'[trace -2] Certifying {len(amgm_items)} AM-GM survivors (t <= {cert_max_t}) via Stage-1 LLL on {workers} workers...', flush=True)
-    cert_results = []
-    with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
-        futs = [ex.submit(_certify_one_survivor, it) for it in amgm_items]
-        for idx, fut in enumerate(concurrent.futures.as_completed(futs), 1):
-            r = fut.result()
-            cert_results.append(r)
-            if r['status'] != 'EMPTY':
-                print(f"  [!] {r['case']}{r['t']} d{r['delta']} L{r['L']} status={r['status']} sols={len(r['pisot_solutions'])}", flush=True)
-            if idx % 25 == 0 or idx == len(amgm_items):
-                print(f'  [trace -2] LLL progress: {idx}/{len(amgm_items)} ({time.time()-t0:.1f}s)', flush=True)
+    print(f'[trace -2] {len(precached_results)} pre-certified EMPTY + {len(amgm_items)} to certify via pisot_solver on {workers} workers...', flush=True)
+    cert_results = list(precached_results)
+    if amgm_items:
+        with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
+            futs = [ex.submit(_certify_one_survivor, it) for it in amgm_items]
+            for idx, fut in enumerate(concurrent.futures.as_completed(futs), 1):
+                r = fut.result()
+                cert_results.append(r)
+                if r['status'] != 'EMPTY':
+                    print(f"  [!] {r['case']}{r['t']} d{r['delta']} L{r['L']} status={r['status']} sols={len(r['pisot_solutions'])}", flush=True)
+                if idx % 25 == 0 or idx == len(amgm_items):
+                    print(f'  [trace -2] pisot_solver progress: {idx}/{len(amgm_items)} ({time.time()-t0:.1f}s)', flush=True)
     cert_results.sort(key=lambda r: (r['t'], r['L'], r['case'], r['delta'], r['Q']))
 
     active_summary = []
@@ -315,8 +352,8 @@ def build_trace2_partial_certificate(workers, cert_max_t=10):
         'generated_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'git_commit': git_head(),
         'enum_q_c_sha256': sha256_file(os.path.join(PIPE_DIR, 'enum_q.c')),
-        'stage1_lll_py_sha256': sha256_file(os.path.join(PIPE_DIR, 'stage1_lll.py')),
-        'stage2_results_jsonl_sha256': sha256_file(res_path),
+        'pisot_solver_py_sha256': sha256_file(os.path.join(PIPE_DIR, 'pisot_solver.py')),
+        'q_search_results_jsonl_sha256': sha256_file(res_path),
         'scope': {
             'trace': -2,
             'target_degrees': 'd <= 37 (testing conjecture D(2) = 38)',
@@ -324,10 +361,10 @@ def build_trace2_partial_certificate(workers, cert_max_t=10):
             'L_caps_mode': 'certified (conditional on analysis/subagent1_cap_lp.py strict-convexity Smyth LP + mod-2 resultant bounds)',
             'status': 'PARTIAL / INCOMPLETE',
             'caveats': [
-                'Incomplete search: t <= 10 is 100% complete (220/220 tasks: 161 for t<=8, 26 for t=9, 33 for t=10), t = 11..17 incomplete/not started.',
+                _coverage_caveat(coverage_by_t),
                 'Covers units (|c0| = 1) only; non-units (|c0| >= 2) are a separate branch (branch_b.py / analysis/subagent3_nonunit.py).',
                 'L-caps are conditional on independent verification of analysis/subagent1_cap_lp.py.',
-                'Stage-2 enum_q.c uses IEEE-754 double arithmetic with conservative margins (exploration-grade, not ball-arithmetic certified).',
+                'q_search enum_q.c uses IEEE-754 double arithmetic with conservative margins (exploration-grade, not ball-arithmetic certified).',
             ],
         },
         'summary': {
