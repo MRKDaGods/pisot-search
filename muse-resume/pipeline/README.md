@@ -137,3 +137,12 @@ docs/FABLE_OPTIMIZATION_RESULTS.md section 9.
 - ENUM_Q_TAIL=0 restores the v0.4 tree. Gate: analysis/parity_tail.py (output must be identical
   with and without the penalty; 100,145 Q lines over 63 tasks).
 
+## Update 2026-12-20 t=10 and t=11 complete
+- t=10: 33/33 tasks, 220 AM-GM survivors. t=11: 34/34 tasks, 4,837 AM-GM survivors.
+  All 5,086 survivors to date certified EMPTY by stage1_lll.py; 0 lattice points in any simplex.
+- For t >= 11 run worker.py with --sub-timeout 3600: 300/600 s caused repeated timeout splits.
+- stage1_lll.certify_Q_simplex(method='lp'): LP-pruned ranges for simplices whose LLL box is
+  huge (one case at t=11, box 4.3e9, settled in 1,906 nodes). Needs scipy. Used automatically
+  as a fallback by --check-results and cluster/generate_certificates.py.
+- Per-survivor Stage-1 records: certificates/trace2_survivor_certificates.jsonl.
+

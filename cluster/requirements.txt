@@ -1,2 +1,5 @@
 sympy>=1.12
 mpmath>=1.3
+# optional: only for the LP-pruned Stage-1 fallback (stage1_lll method='lp') and stage1_lp.py
+scipy>=1.9
+numpy>=1.23

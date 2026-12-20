@@ -107,7 +107,18 @@ def _certify_one_survivor(item):
     res = stage1_lll.certify_Q_simplex(
         item['case'], item['delta'], item['Q'], trace_k=item['trace_k']
     )
+    method = 'interval'
+    if res['status'] == 'BUDGET_EXCEEDED':
+        # Large LLL box, small simplex: redo the same exact search with LP-pruned ranges.
+        try:
+            res = stage1_lll.certify_Q_simplex(
+                item['case'], item['delta'], item['Q'], trace_k=item['trace_k'], method='lp'
+            )
+            method = 'lp'
+        except ImportError:   # scipy/numpy missing: leave the survivor as BUDGET_EXCEEDED
+            pass
     return {
+        'stage1_method': method,
         'case': item['case'], 't': item['t'], 'delta': item['delta'],
         'L': item['L'], 'd': item['d'], 'Q': item['Q'],
         'F0': round(item['F0'], 6), 'LB': round(item['LB'], 6),
@@ -311,6 +322,31 @@ def build_trace2_partial_certificate(workers):
     with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
         cert_results = list(ex.map(_certify_one_survivor, amgm_items))
 
+    # One compact line per survivor goes to a side file; the certificate keeps counts and its hash
+    # (thousands of survivors from t = 11 on would otherwise make the certificate multi-megabyte).
+    surv_name = 'trace2_survivor_certificates.jsonl'
+    surv_path = os.path.join(CERT_DIR, surv_name)
+    with open(surv_path, 'w', newline='\n') as f:
+        for c in cert_results:
+            f.write(json.dumps(c, separators=(',', ':')) + '\n')
+    by_tsm = {}
+    for c in cert_results:
+        key = f"t={c['t']} {c['status']} ({c['stage1_method']})"
+        by_tsm[key] = by_tsm.get(key, 0) + 1
+    by_task = {}
+    for c in cert_results:
+        key = f"{c['case']}{c['t']}_d{c['delta']}_L{c['L']}"
+        by_task[key] = by_task.get(key, 0) + 1
+    surv_summary = {
+        'file': surv_name,
+        'sha256': sha256_file(surv_path),
+        'count': len(cert_results),
+        'by_t_status_method': dict(sorted(by_tsm.items())),
+        'by_task': dict(sorted(by_task.items())),
+        'simplex_lattice_points_total': sum(c['simplex_points'] for c in cert_results),
+        'fields': 'case,t,delta,L,d,Q,F0,LB,status,stage1_method,bb_nodes,simplex_points,pisot_solutions,elapsed_sec',
+    }
+
     active_summary = []
     for k, ck in sorted(ckpts.items()):
         sd = ck.get('subtasks_done', 0)
@@ -359,7 +395,7 @@ def build_trace2_partial_certificate(workers):
         },
         'coverage_by_t': coverage_by_t,
         'active_checkpoints': active_summary,
-        'amgm_survivors_stage1_certificates': cert_results,
+        'amgm_survivors_stage1_certificates': surv_summary,
     }
     print(f"[trace -2] DONE in {cert['summary']['elapsed_sec']}s: "
           f"{cert['summary']['amgm_survivors_certified_empty']}/{len(cert_results)} survivors certified EMPTY", flush=True)

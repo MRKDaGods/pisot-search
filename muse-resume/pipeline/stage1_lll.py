@@ -71,8 +71,15 @@ def lll_reduce(B_cols, delta_lll=0.99):
     return B, U
 
 
-def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000):
+def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, method='interval'):
     """Certify the Stage-1 residue simplex for a single Q(y) (descending integer coeffs).
+
+    method='interval' : branch-and-bound over the LLL-reduced box with interval pruning (default).
+    method='lp'       : same lattice and same exact leaf test, but the range of each coordinate
+                        is the LP min/max over the simplex slice (scipy/HiGHS, constraints relaxed
+                        by 1e-7 and ranges widened by 1e-6, so no lattice point is lost).  Slower
+                        per node, far fewer nodes: use it when the interval search exceeds its
+                        budget (a simplex whose LLL box is large but whose volume is O(1)).
 
     Returns dict:
       {
@@ -249,6 +256,60 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000):
             budget_hit = True
             return
         if k == dim:
+            leaf()
+            return
+        lo, hi = ord_ranges[k]
+        for val in range(lo, hi + 1):
+            ok = True
+            for j in range(dim + 1):
+                if cur[j] + G_flt[j][k] * val + rem_max[j][k + 1] <= -1e-6:
+                    ok = False
+                    break
+            if ok:
+                mv_ord[k] = val
+                for j in range(dim + 1):
+                    cur[j] += G_flt[j][k] * val
+                rec(k + 1)
+                for j in range(dim + 1):
+                    cur[j] -= G_flt[j][k] * val
+
+    def rec_lp(k):
+        """LP-pruned enumeration: exact range of coordinate k over the relaxed simplex slice."""
+        nonlocal bb_nodes, budget_hit
+        if budget_hit:
+            return
+        bb_nodes += 1
+        if bb_nodes > max_nodes:
+            budget_hit = True
+            return
+        if k == dim:
+            leaf()
+            return
+        A_ub = -G_np[:, k:]
+        b_ub = np.array(cur) + 1e-7
+        obj = np.zeros(dim - k); obj[0] = 1.0
+        bnd = [(None, None)] * (dim - k)
+        r_lo = linprog(obj, A_ub=A_ub, b_ub=b_ub, bounds=bnd, method='highs')
+        if r_lo.status == 2:          # infeasible slice
+            return
+        r_hi = linprog(-obj, A_ub=A_ub, b_ub=b_ub, bounds=bnd, method='highs')
+        if not (r_lo.success and r_hi.success):
+            # solver trouble: fall back to the (always valid) box range
+            lo, hi = ord_ranges[k]
+        else:
+            lo = max(ord_ranges[k][0], int(math.ceil(r_lo.x[0] - 1e-6)))
+            hi = min(ord_ranges[k][1], int(math.floor(r_hi.x[0] + 1e-6)))
+        for val in range(lo, hi + 1):
+            mv_ord[k] = val
+            for j in range(dim + 1):
+                cur[j] += G_flt[j][k] * val
+            rec_lp(k + 1)
+            for j in range(dim + 1):
+                cur[j] -= G_flt[j][k] * val
+
+    def leaf():
+        nonlocal leaves_checked, simplex_points
+        if True:
             leaves_checked += 1
             for j in range(dim + 1):
                 xj = c_vec[j] + sum(G_full_mp[j][r] * mv_ord[r] for r in range(dim))
@@ -282,22 +343,14 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000):
                 })
             return
 
-        lo, hi = ord_ranges[k]
-        for val in range(lo, hi + 1):
-            ok = True
-            for j in range(dim + 1):
-                if cur[j] + G_flt[j][k] * val + rem_max[j][k + 1] <= -1e-6:
-                    ok = False
-                    break
-            if ok:
-                mv_ord[k] = val
-                for j in range(dim + 1):
-                    cur[j] += G_flt[j][k] * val
-                rec(k + 1)
-                for j in range(dim + 1):
-                    cur[j] -= G_flt[j][k] * val
-
-    rec(0)
+    if method == 'lp':
+        import math
+        import numpy as np
+        from scipy.optimize import linprog
+        G_np = np.array(G_flt)
+        rec_lp(0)
+    else:
+        rec(0)
     status = 'BUDGET_EXCEEDED' if budget_hit else ('FOUND' if pisot_solutions else 'EMPTY')
     return {
         'status': status, 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': lat_vol,
@@ -371,6 +424,11 @@ def check_results():
     empty = found = budget = 0
     for i, (src, case, t, delta, L, s) in enumerate(survs, 1):
         res = certify_Q_simplex(case, delta, s['Q'], trace_k=2)
+        if res['status'] == 'BUDGET_EXCEEDED':
+            try:
+                res = certify_Q_simplex(case, delta, s['Q'], trace_k=2, method='lp')
+            except ImportError:   # scipy/numpy missing: reported as BUDGET_EXCEEDED below
+                pass
         if res['status'] == 'EMPTY': empty += 1
         elif res['status'] == 'FOUND': found += 1
         else: budget += 1

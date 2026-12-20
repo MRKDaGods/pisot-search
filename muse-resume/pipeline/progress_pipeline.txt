@@ -1,5 +1,5 @@
 stage=pipeline_done
-elapsed_sec=1162
-boxes_visited=405
+elapsed_sec=5647
+boxes_visited=439
 lattice_points=0
-candidates=220
+candidates=4836
