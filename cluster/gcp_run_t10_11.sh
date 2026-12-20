@@ -18,10 +18,15 @@ export PATH="$HOME/google-cloud-sdk/bin:$PATH"
 
 VM_NAME="${VM_NAME:-pisot-t10-11}"
 ZONE="${ZONE:-us-central1-a}"
-MACHINE_TYPE="${MACHINE_TYPE:-c4-highcpu-16}"
+MACHINE_TYPE="${MACHINE_TYPE:-c4-highcpu-96}"
+WORKERS="${WORKERS:-96}"
+WINDOW="${WINDOW:-98}"
 REPO_URL="${REPO_URL:-https://github.com/d-day/pisot-search.git}"
 NTFY_TOPIC="${NTFY_TOPIC:-pisot-search}"
 NTFY_INTERVAL="${NTFY_INTERVAL:-300}"
+MAX_BUDGET_USD="${MAX_BUDGET_USD:-8}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+MAX_DURATION="$(python3 "$SCRIPT_DIR/gcp_budget_guard.py" --calc --machine-type "$MACHINE_TYPE" --budget-usd "$MAX_BUDGET_USD")"
 
 mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
 if [ ! -f "$HOME/.ssh/google_compute_engine" ]; then
@@ -32,13 +37,13 @@ if gcloud compute instances describe "$VM_NAME" --zone="$ZONE" --quiet >/dev/nul
   echo "=== VM $VM_NAME already exists; starting if stopped ==="
   gcloud compute instances start "$VM_NAME" --zone="$ZONE" --quiet || true
 else
-  echo "=== Creating GCP Spot VM: $VM_NAME ($MACHINE_TYPE in $ZONE, STOP on terminate, max 36h) ==="
+  echo "=== Creating GCP Spot VM: $VM_NAME ($MACHINE_TYPE in $ZONE, STOP on terminate, budget=\$$MAX_BUDGET_USD -> max $MAX_DURATION) ==="
   gcloud compute instances create "$VM_NAME" \
     --zone="$ZONE" \
     --machine-type="$MACHINE_TYPE" \
     --provisioning-model=SPOT \
     --instance-termination-action=STOP \
-    --max-run-duration=36h \
+    --max-run-duration="$MAX_DURATION" \
     --image-family=ubuntu-2404-lts-amd64 \
     --image-project=ubuntu-os-cloud \
     --boot-disk-size=30GB \
@@ -76,20 +81,24 @@ notify() {
     \"\$NTFY_TOPIC\" \"\$1\" \"\$2\" >/dev/null 2>&1 || true
 }
 
-notify 'GCP Pisot Started' 'c4-highcpu-16 (16 vCPUs) started t=10..11 exhaustive unit search (caps_mode=certified). Updates every 5m.'
+notify 'GCP Pisot Started' '$MACHINE_TYPE ($WORKERS vCPUs, budget=\$$MAX_BUDGET_USD) started t=10..11 exhaustive unit search (caps_mode=certified). Updates every 5m.'
 
-# Start 5-minute ntfy status watcher
+# Start 5-minute ntfy status watcher + in-VM budget/idle guard
 setsid python3 -u watch_status.py -i \"\$NTFY_INTERVAL\" --ntfy-topic \"\$NTFY_TOPIC\" \
   </dev/null >> gcp_ntfy.log 2>&1 &
 WATCH_PID=\$!
+setsid python3 -u \"\$HOME/pisot-search/cluster/gcp_budget_guard.py\" --watch \
+  --machine-type \"$MACHINE_TYPE\" --budget-usd \"$MAX_BUDGET_USD\" --ntfy-topic \"\$NTFY_TOPIC\" \
+  </dev/null >> gcp_budget.log 2>&1 &
+GUARD_PID=\$!
 
-# Run worker.py to completion for t=10 and t=11 across all 16 vCPUs
-python3 -u worker.py --t-min 10 --t-max 11 --caps-mode certified --workers 16 --window 18 --sub-timeout 120 \
+# Run worker.py to completion for t=10 and t=11 across all vCPUs
+python3 -u worker.py --t-min 10 --t-max 11 --caps-mode certified --workers $WORKERS --window $WINDOW --sub-timeout 120 \
   >> gcp_worker.log 2>&1
 RC=\$?
 
-# Stop watcher
-kill \"\$WATCH_PID\" 2>/dev/null || true
+# Stop watcher & budget guard
+kill \"\$WATCH_PID\" \"\$GUARD_PID\" 2>/dev/null || true
 
 # Run Stage-1 LLL certifier on all survivors
 LLL_OUT=\"\$(python3 stage1_lll.py --check-results 2>&1 | tail -n 15)\"
@@ -108,7 +117,6 @@ INNER
 chmod +x ~/run_t10_11.sh
 
 # Launch completely detached from SSH
-pkill -f run_t10_11.sh 2>/dev/null || true
 setsid ~/run_t10_11.sh </dev/null >/tmp/run_t10_11.out 2>&1 &
 sleep 5
 ps aux | grep -E 'run_t10_11|worker\.py|watch_status\.py|enum_q' | grep -v grep | head -n 12

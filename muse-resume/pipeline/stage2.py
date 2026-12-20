@@ -22,7 +22,7 @@ import hashlib, json, math, os, re, shutil, subprocess, time
 from fractions import Fraction
 from math import comb, exp, gcd, log
 import mpmath as mp
-from sympy import Poly, symbols, resultant, ZZ, factor_list, cyclotomic_poly, rem
+from sympy import Poly, symbols, ZZ
 
 z, y = symbols('z y')
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -60,44 +60,70 @@ def reconstruct_A(Qcoeffs_desc, delta):
     coeffs_asc = reconstruct_A_coeffs(Qcoeffs_desc, delta)
     return Poly.from_list(coeffs_asc[::-1], z, domain=ZZ)
 
-def phi3_integrality_lb(case, A, D):
+def _mod_phi3(coeffs_asc):
+    """Reduce sum c_k z^k modulo Phi_3 = z^2+z+1, returning (a, b) for a+bz.
+    Uses z^3 = 1 and z^2 = -z-1, so exponents cycle with period 3."""
+    a = b = 0
+    for k, c in enumerate(coeffs_asc):
+        r = k % 3
+        if r == 0:
+            a += c
+        elif r == 1:
+            b += c
+        else:
+            a -= c; b -= c
+    return a, b
+
+def phi3_integrality_lb(case, A, D, _verified_div=False):
     """If Phi_3 | A, r_omega=P(omega)/delta, delta=omega*D'(omega) in Z[omega].
     r real >0 and P(omega) in Z[omega] => r*delta in Z[omega] =>
     r in (1/gcd(delta coeffs)) Z, so pair contribution 2r >= 2/gcd.
     Returns that bound or None."""
-    if rem(A.as_expr(), cyclotomic_poly(3, z), z) != 0:
-        return None
-    delta = rem((z * D.diff().as_expr()), cyclotomic_poly(3, z), z)
-    dp = Poly(delta, z, domain=ZZ)
-    coeffs = [abs(int(dp.nth(i))) for i in range(2)]
-    g = gcd(coeffs[0], coeffs[1])
+    if not _verified_div:
+        ac = [int(c) for c in A.all_coeffs()[::-1]]
+        if _mod_phi3(ac) != (0, 0):
+            return None
+    # delta = (z * D') mod Phi_3, in integer arithmetic.
+    dprime_coeffs_asc = [int(c) for c in D.diff().all_coeffs()[::-1]]
+    a, b = _mod_phi3([0] + dprime_coeffs_asc)
+    g = gcd(abs(a), abs(b))
     return mp.mpf(2) / g if g else None
 
 def amgm_filter(case, A, d, L, trace_k=2):
     a1 = int(A.nth(1))
+    # Build D by shifting A's ascending coefficients, staying in ZZ:
+    # case A: D = z(z-1)A;  case B: D = -zA.
+    ac = [int(c) for c in A.all_coeffs()[::-1]]
     if case == 'A':
         F0 = Fraction(2 * a1, L * L) - Fraction(2 * (trace_k + 1), L) - 1
-        D = Poly(z * (z - 1) * A.as_expr(), z, domain=ZZ)
+        dc = [0] * (len(ac) + 2)
+        for i, c in enumerate(ac):
+            dc[i + 2] += c; dc[i + 1] -= c
     else:
         F0 = Fraction(2 * a1, L * L) - Fraction(2 * trace_k, L) - 1
-        D = Poly(-z * A.as_expr(), z, domain=ZZ)
+        dc = [0] * (len(ac) + 1)
+        for i, c in enumerate(ac):
+            dc[i + 1] -= c
     if F0 <= 0:
         return float(F0), None, False
+    D = Poly.from_list(dc[::-1], z, domain=ZZ)
     Dprime = D.diff()
     lb = mp.mpf(0)
-    facs = factor_list(A.as_expr(), z)[1]
-    for g_expr, mult in facs:
-        g = Poly(g_expr, z, domain=ZZ)
+    phi3_term = None
+    phi3_checked = False
+    for g, mult in A.factor_list()[1]:
         e = g.degree(); Lg = abs(int(g.LC()))
-        res = abs(int(resultant(g.as_expr(), Dprime.as_expr(), z)))
+        res = abs(int(g.resultant(Dprime)))
         if res == 0:
             return float(F0), float('inf'), False
         prod = mp.mpf(res) / mp.mpf(Lg) ** Dprime.degree()
         term = e * (1 / (mp.mpf(Lg) ** d * prod)) ** (mp.mpf(1) / e)
-        if g.as_expr() == cyclotomic_poly(3, z):
-            ilb = phi3_integrality_lb(case, A, D)
-            if ilb is not None:
-                term = max(term, ilb)
+        if g.all_coeffs() == [1, 1, 1]:
+            if not phi3_checked:
+                phi3_term = phi3_integrality_lb(case, A, D, _verified_div=True)
+                phi3_checked = True
+            if phi3_term is not None:
+                term = max(term, phi3_term)
         lb += term
     if case == 'A':
         lb += 1 / abs(int(A.eval(1)))

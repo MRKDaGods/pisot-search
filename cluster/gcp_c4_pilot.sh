@@ -11,12 +11,14 @@ export PATH="$HOME/google-cloud-sdk/bin:$PATH"
 
 VM_NAME="${VM_NAME:-pisot-c4-pilot}"
 ZONE="${ZONE:-us-central1-a}"
-MACHINE_TYPE="${MACHINE_TYPE:-c4-highcpu-16}"
-CORES_SWEEP="${CORES_SWEEP:-1,4,8,16}"
+MACHINE_TYPE="${MACHINE_TYPE:-c4-highcpu-96}"
+CORES_SWEEP="${CORES_SWEEP:-1,4,16,48,96}"
 CLUSTER_CORES="${CLUSTER_CORES:-96}"
 REPO_URL="${REPO_URL:-https://github.com/d-day/pisot-search.git}"
 COST_PER_VCPU_HR="${COST_PER_VCPU_HR:-0.010}"
+MAX_BUDGET_USD="${MAX_BUDGET_USD:-2}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+MAX_DURATION="$(python3 "$SCRIPT_DIR/gcp_budget_guard.py" --calc --machine-type "$MACHINE_TYPE" --budget-usd "$MAX_BUDGET_USD")"
 
 # Ensure non-interactive gcloud SSH key exists (prevents interactive keygen prompt)
 mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
@@ -27,13 +29,13 @@ fi
 if gcloud compute instances describe "$VM_NAME" --zone="$ZONE" --quiet >/dev/null 2>&1; then
   echo "=== Reusing existing running VM: $VM_NAME in $ZONE ==="
 else
-  echo "=== Launching GCP Spot VM: $VM_NAME ($MACHINE_TYPE in $ZONE, auto-delete <= 30m) ==="
+  echo "=== Launching GCP Spot VM: $VM_NAME ($MACHINE_TYPE in $ZONE, budget=\$$MAX_BUDGET_USD -> auto-delete <= $MAX_DURATION) ==="
   gcloud compute instances create "$VM_NAME" \
     --zone="$ZONE" \
     --machine-type="$MACHINE_TYPE" \
     --provisioning-model=SPOT \
     --instance-termination-action=DELETE \
-    --max-run-duration=30m \
+    --max-run-duration="$MAX_DURATION" \
     --image-family=ubuntu-2404-lts-amd64 \
     --image-project=ubuntu-os-cloud \
     --boot-disk-size=30GB \
