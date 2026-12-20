@@ -89,6 +89,7 @@ def collect_state():
             pass
 
     tot_nodes = sum(d.get('nodes_total', 0) for _, d in cks)
+    done_nodes = sum(int(r.get('nodes_total', r.get('nodes', 0)) or 0) for r in rows)
     tot_surv_active = sum(len(d.get('survivors', [])) for _, d in cks)
     dead_active = valid_active = pend_active = 0
 
@@ -134,6 +135,8 @@ def collect_state():
         'valid_pisots': valid_done + valid_active,
         'pending_lll': pend_done + pend_active,
         'active_nodes': tot_nodes,
+        'done_nodes': done_nodes,
+        'total_nodes': done_nodes + tot_nodes,
         'active_tasks': active_tasks,
         'coverage_by_t': cov_by_t,
     }
@@ -254,27 +257,57 @@ def main():
     tg_chat = (args.telegram_chat_id or os.environ.get('TELEGRAM_CHAT_ID', '')).strip()
     gh_token = os.environ.get('GITHUB_TOKEN', '').strip()
 
+    def _read_proc_cpu():
+        try:
+            with open('/proc/stat') as f:
+                parts = f.readline().split()
+            if parts and parts[0] == 'cpu':
+                vals = [int(x) for x in parts[1:]]
+                idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+                total = sum(vals)
+                return total - idle, total
+        except Exception:
+            pass
+        return None
+
     t_start = time.time()
     init_st = collect_state()
     base_done = init_st['completed_tasks']
     prev_done = base_done
     prev_surv = init_st['surv_done'] + init_st['surv_active']
-    prev_nodes = init_st['active_nodes']
-    prev_ts = t_start
+    node_samples = [(t_start, init_st['total_nodes'])]
+    prev_cpu = _read_proc_cpu()
     history = []
 
     def tick(first=False):
-        nonlocal prev_done, prev_surv, prev_nodes, prev_ts
+        nonlocal prev_done, prev_surv, prev_cpu
         now = time.time()
         st = collect_state()
-        dt = max(now - prev_ts, 1e-3)
-        dn = st['active_nodes'] - prev_nodes
-        nps = (dn / dt) if (not first and dn >= 0) else 0.0
-        prev_nodes = st['active_nodes']
-        prev_ts = now
+        tot_n = st['total_nodes']
+        if not first:
+            node_samples.append((now, tot_n))
+            # Keep a 60s rolling window so 120s subtask batching doesn't cause 0.1M/s dips
+            while len(node_samples) > 2 and (now - node_samples[1][0]) >= 60.0:
+                node_samples.pop(0)
+            old_ts, old_n = node_samples[0]
+            dt = max(now - old_ts, 1e-3)
+            dn = tot_n - old_n
+            nps = (dn / dt) if dn >= 0 else 0.0
+        else:
+            nps = 0.0
+
+        cpu_pct = None
+        cur_cpu = _read_proc_cpu()
+        if cur_cpu is not None and prev_cpu is not None and not first:
+            dtot = cur_cpu[1] - prev_cpu[1]
+            dbusy = cur_cpu[0] - prev_cpu[0]
+            if dtot > 0:
+                cpu_pct = round(100.0 * dbusy / dtot, 1)
+        if cur_cpu is not None:
+            prev_cpu = cur_cpu
 
         if not first:
-            history.append({'ts': int(now), 'nps': round(nps, 1)})
+            history.append({'ts': int(now), 'nps': round(nps, 1), 'cpu': cpu_pct})
             if len(history) > 60:
                 del history[:-60]
 
@@ -300,6 +333,7 @@ def main():
             'est_usd': round(est_usd, 3),
             'cum_usd': round(cum_usd, 3),
             'current_nps': round(nps, 1),
+            'cpu_pct': cpu_pct,
             'completed_tasks': st['completed_tasks'],
             'session_completed': max(0, st['completed_tasks'] - base_done),
             'surv_done': st['surv_done'],

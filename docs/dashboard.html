@@ -115,7 +115,7 @@
 
   <section class="card">
     <div class="sec-title">
-      <span>Throughput Sparkline (M nodes/s)</span>
+      <span>Throughput Sparkline (60s rolling M nodes/s)</span>
       <span id="chartMeta" class="mono">—</span>
     </div>
     <svg id="spark" class="chart" viewBox="0 0 400 110" preserveAspectRatio="none"></svg>
@@ -200,12 +200,14 @@ function render(d) {
   dot.className = 'dot ' + (ageSec <= 45 ? 'live' : 'stale');
   st.textContent = ageSec <= 45 ? `LIVE · ${ageSec}s ago` : `STALE · ${fmtDur(ageSec)} ago`;
 
+  const cpuStr = (d.cpu_pct != null) ? ` · CPU ${d.cpu_pct.toFixed(1)}%` : '';
   document.getElementById('hostLine').textContent =
-    `${d.host || 'worker'} · ${d.vcpus || '?'} vCPUs · ${d.updated_utc || ''}`;
+    `${d.host || 'worker'} · ${d.vcpus || '?'} vCPUs${cpuStr} · ${d.updated_utc || ''}`;
 
   const nps = d.current_nps || 0;
   document.getElementById('kpiNps').textContent = (nps / 1e6).toFixed(2) + 'M/s';
-  document.getElementById('kpiNodes').textContent = `${fmtNodes(d.active_nodes || 0)} active nodes`;
+  document.getElementById('kpiNodes').textContent =
+    (d.cpu_pct != null ? `CPU ${d.cpu_pct.toFixed(1)}% · ` : '') + `${fmtNodes(d.active_nodes || 0)} active`;
   document.getElementById('kpiDone').textContent = d.completed_tasks ?? '—';
   document.getElementById('kpiDoneSub').textContent = `+${d.session_completed || 0} this session`;
   const totSurv = (d.surv_done || 0) + (d.surv_active || 0);
