@@ -274,6 +274,32 @@ upstream `stage2.py` fast filter: 420/420.
   Ledger rows of resumed tasks mix v0.3 and v0.4 nodes and CPU time.
 - Leaf count is now close to the survivor count: `B10 d1 L4` emitted 116 Q for 113 survivors.
 
+### $t=11$ ($d=24..26$): independent replication
+
+The $t=11$ rows in `q_search_results.jsonl` come from the upstream GCP run. The same 34 tasks were
+also run from scratch on the desktop, and the 29 $t=10$ tasks above are likewise independent of the
+upstream $t=10$ rows (8 of them resumed from the v0.3 checkpoints that were in the repository then).
+
+- Desktop $t=11$: 3.5 hours wall in three worker runs (4,591 s with the v0.4 binary, then 2,464 s and
+  5,647 s with the v0.5 binary of §9), 10.3 B nodes, 36.5 CPU-hours. Upstream: 31.5 B nodes, 63 CPU-hours.
+- **Result: identical survivor sets on all 63 tasks**, 220 at $t=10$ and 4,837 at $t=11$. Different
+  machines, operating systems, compilers and `enum_q` versions (v0.4 / v0.5 here, v0.4.1 with SIMD and
+  the later prunes upstream). The desktop rows are in `certificates/replication_desktop_t10_t11.jsonl`;
+  `python3 analysis/compare_ledgers.py certificates/replication_desktop_t10_t11.jsonl` re-checks them
+  against the main ledger.
+- All 5,086 survivors were also certified empty on the desktop with the LLL interval search alone
+  (no Astra verifier), except `A11 d1 L2` with $Q=(y-1)(y^2-3y+1)(2y^8-27y^7+\dots+1)$, whose LLL box
+  has $4.3\times10^9$ points and exhausts the 2M-node budget. `pisot_solver.certify_Q_simplex` now has
+  `search='lp'`: same lattice, same exact leaf test, coordinate ranges from the LP min/max over the
+  simplex slice. It settles that case in 1,906 nodes (65 exact leaf checks, empty), which is a second,
+  independent confirmation of the Astra result for it. The default `search='auto'` falls back to it
+  when the interval search exceeds its budget (needs scipy; without it the status stays
+  `BUDGET_EXCEEDED`). It agrees with the interval search on the d16A control and on 40 sampled
+  $t=10,11$ survivors.
+- Scheduling note: `--sub-timeout 300` and `600` were too short at $t=11$ on this machine. The hardest
+  tasks lost a large share of their CPU time to subtasks that timed out and were split (`B11 d1 L5`
+  39 timeouts, `B11 d1 L4` 24); with 3,600 s there were none.
+
 ## 9. v0.5: tail penalty (the unknown coefficients cannot zero the next power sums)
 
 The energy bound of §3.2 drops the modes $k>n$ because their sign is known but their size is not.

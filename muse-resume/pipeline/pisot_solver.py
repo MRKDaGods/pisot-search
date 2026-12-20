@@ -81,7 +81,8 @@ def lll_reduce(B_cols, delta_lll=0.99):
     return B, U
 
 
-def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use_astra=None):
+def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use_astra=None,
+                      search='auto'):
     """Certify the Stage-1 residue simplex for a single Q(y) (descending integer coeffs).
 
     When Astra's exact residue-moment verifier (analysis/astra/verify.py) is available and
@@ -90,10 +91,19 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
     A11 d1 L2 in 25 prefixes vs >2M LLL nodes). Any unresolved candidate falls through to the
     exact LLL + 50-digit mpmath root verifier.
 
+    search (LLL stage only):
+      'interval' : branch-and-bound over the LLL-reduced box with interval pruning.
+      'lp'       : same lattice and same exact leaf test, but the range of every coordinate is
+                   the LP min/max over the simplex slice (scipy/HiGHS; constraints relaxed by
+                   1e-7 and ranges widened by 1e-6, so no lattice point is lost).  Slower per
+                   node, far fewer nodes when the LLL box is huge but the simplex volume is O(1)
+                   (A11 d1 L2: box 4.3e9, 1,906 LP nodes).
+      'auto'     : 'interval' first; if it exceeds max_nodes and scipy is importable, 'lp'.
+
     Returns dict:
       {
         'status': 'EMPTY' | 'FOUND' | 'BUDGET_EXCEEDED',
-        'method': 'astra_exact' | 'lll',
+        'method': 'astra_exact' | 'lll' | 'lll_lp',
         'd': int, 'L': int, 'F0': float, 'lat_vol': float,
         'lll_box': int, 'bb_nodes': int, 'leaves_checked': int,
         'pisot_solutions': list of {'P_desc': [...], 'beta': float, 'next_mod': float},
@@ -286,6 +296,59 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
             budget_hit = True
             return
         if k == dim:
+            leaf()
+            return
+        lo, hi = ord_ranges[k]
+        for val in range(lo, hi + 1):
+            ok = True
+            for j in range(dim + 1):
+                if cur[j] + G_flt[j][k] * val + rem_max[j][k + 1] <= -1e-6:
+                    ok = False
+                    break
+            if ok:
+                mv_ord[k] = val
+                for j in range(dim + 1):
+                    cur[j] += G_flt[j][k] * val
+                rec(k + 1)
+                for j in range(dim + 1):
+                    cur[j] -= G_flt[j][k] * val
+
+    def rec_lp(k):
+        """LP-pruned enumeration: range of coordinate k over the relaxed simplex slice."""
+        nonlocal bb_nodes, budget_hit
+        if budget_hit:
+            return
+        bb_nodes += 1
+        if bb_nodes > max_nodes:
+            budget_hit = True
+            return
+        if k == dim:
+            leaf()
+            return
+        A_ub = -G_np[:, k:]
+        b_ub = np.array(cur) + 1e-7
+        obj = np.zeros(dim - k); obj[0] = 1.0
+        bnd = [(None, None)] * (dim - k)
+        r_lo = linprog(obj, A_ub=A_ub, b_ub=b_ub, bounds=bnd, method='highs')
+        if r_lo.status == 2:          # infeasible slice
+            return
+        r_hi = linprog(-obj, A_ub=A_ub, b_ub=b_ub, bounds=bnd, method='highs')
+        if not (r_lo.success and r_hi.success):
+            lo, hi = ord_ranges[k]    # solver trouble: the box range is always valid
+        else:
+            lo = max(ord_ranges[k][0], int(math.ceil(r_lo.x[0] - 1e-6)))
+            hi = min(ord_ranges[k][1], int(math.floor(r_hi.x[0] + 1e-6)))
+        for val in range(lo, hi + 1):
+            mv_ord[k] = val
+            for j in range(dim + 1):
+                cur[j] += G_flt[j][k] * val
+            rec_lp(k + 1)
+            for j in range(dim + 1):
+                cur[j] -= G_flt[j][k] * val
+
+    def leaf():
+        nonlocal leaves_checked, simplex_points
+        if True:
             leaves_checked += 1
             for j in range(dim + 1):
                 xj = c_vec[j] + sum(G_full_mp[j][r] * mv_ord[r] for r in range(dim))
@@ -319,25 +382,29 @@ def certify_Q_simplex(case, delta, Qc, trace_k=2, dps=60, max_nodes=2000000, use
                 })
             return
 
-        lo, hi = ord_ranges[k]
-        for val in range(lo, hi + 1):
-            ok = True
-            for j in range(dim + 1):
-                if cur[j] + G_flt[j][k] * val + rem_max[j][k + 1] <= -1e-6:
-                    ok = False
-                    break
-            if ok:
-                mv_ord[k] = val
-                for j in range(dim + 1):
-                    cur[j] += G_flt[j][k] * val
-                rec(k + 1)
-                for j in range(dim + 1):
-                    cur[j] -= G_flt[j][k] * val
-
-    rec(0)
+    method_used = 'lll'
+    if search != 'lp':
+        rec(0)
+    if search == 'lp' or (search == 'auto' and budget_hit):
+        try:
+            import math
+            import numpy as np
+            from scipy.optimize import linprog
+        except ImportError:
+            if search == 'lp':
+                raise
+        else:
+            bb_nodes = leaves_checked = simplex_points = 0
+            pisot_solutions = []
+            budget_hit = False
+            cur = list(c_flt)
+            mv_ord = [0] * dim
+            G_np = np.array(G_flt)
+            rec_lp(0)
+            method_used = 'lll_lp'
     status = 'BUDGET_EXCEEDED' if budget_hit else ('FOUND' if pisot_solutions else 'EMPTY')
     return {
-        'status': status, 'method': 'lll', 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': lat_vol,
+        'status': status, 'method': method_used, 'd': d, 'L': L, 'F0': float(F0), 'lat_vol': lat_vol,
         'lll_box': box_pts, 'bb_nodes': bb_nodes, 'leaves_checked': leaves_checked,
         'pisot_solutions': pisot_solutions, 'simplex_points': simplex_points,
         'elapsed': time.time() - t0,
