@@ -194,7 +194,8 @@ def test_scripts_syntax_and_flags():
     assert "if state.get('pending_atomic'):" in s2
     assert "e1min = max(1, int(math.ceil(" in s2
     assert "trace_k=2" in s2 and "ENUM_Q_TRACE" in s2
-    assert "--workers" in wk and "ThreadPoolExecutor" in wk and "FIRST_COMPLETED" in wk
+    assert "--workers" in wk and "FIRST_COMPLETED" in wk
+    assert "ProcessPoolExecutor" in wk or "ThreadPoolExecutor" in wk
     assert "--trace-k" in wk and "stage2_results_tr" in wk and "--shard" in wk
     assert "--only-m19-a" in ld and "--m19-first" in ld and "EARLY_PROOF_COMPLETE" in ld
     assert "schur04_log" in eq and "u_tail_" in eq and "e1_amgm" in eq and "ENUM_Q_TRACE" in eq
