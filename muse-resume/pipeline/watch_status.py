@@ -62,7 +62,23 @@ def collect_state():
         with open(RESULTS) as f:
             rows = [json.loads(l) for l in f if l.strip()]
     done_keys = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
+    def _count_lll(surv_list):
+        dead = valid = pend = 0
+        for s in surv_list:
+            st = s.get('lll_status')
+            if st == 'EMPTY':
+                dead += 1
+            elif st == 'FOUND':
+                valid += 1
+            else:
+                pend += 1
+        return dead, valid, pend
+
     tot_surv_done = sum(len(r.get('survivors', [])) for r in rows)
+    dead_done = valid_done = pend_done = 0
+    for r in rows:
+        d_, v_, p_ = _count_lll(r.get('survivors', []))
+        dead_done += d_; valid_done += v_; pend_done += p_
 
     cks = []
     for p in sorted(glob.glob(os.path.join(CKPT_DIR, 'split_*.json'))):
@@ -74,6 +90,7 @@ def collect_state():
 
     tot_nodes = sum(d.get('nodes_total', 0) for _, d in cks)
     tot_surv_active = sum(len(d.get('survivors', [])) for _, d in cks)
+    dead_active = valid_active = pend_active = 0
 
     active_tasks = []
     for _, d in cks:
@@ -81,6 +98,8 @@ def collect_state():
         rem = len(d.get('queue', []))
         tot = done + rem
         pct = (100.0 * done / tot) if tot else 100.0
+        d_, v_, p_ = _count_lll(d.get('survivors', []))
+        dead_active += d_; valid_active += v_; pend_active += p_
         active_tasks.append({
             'label': f"{d['case']}{d['t']} d{d['delta']} L{d['L']}",
             'case': d['case'], 't': d['t'], 'delta': d['delta'], 'L': d['L'],
@@ -88,6 +107,8 @@ def collect_state():
             'nodes': d.get('nodes_total', 0),
             'Q': d.get('Q_count', 0),
             'surv': len(d.get('survivors', [])),
+            'dead_pisots': d_,
+            'valid_pisots': v_,
         })
 
     cov_by_t = []
@@ -109,6 +130,9 @@ def collect_state():
         'completed_tasks': len(rows),
         'surv_done': tot_surv_done,
         'surv_active': tot_surv_active,
+        'dead_pisots': dead_done + dead_active,
+        'valid_pisots': valid_done + valid_active,
+        'pending_lll': pend_done + pend_active,
         'active_nodes': tot_nodes,
         'active_tasks': active_tasks,
         'coverage_by_t': cov_by_t,
@@ -122,7 +146,7 @@ def format_snapshot(st=None):
     new_rows = rows[357:]
     lines = [
         f"Done: {st['completed_tasks']} (+{len(new_rows)}) | {_fmt_nodes(st['active_nodes'])} nodes",
-        f"Surv: {st['surv_done']} done, {st['surv_active']} active",
+        f"Surv: {st['surv_done']} done, {st['surv_active']} active | Dead: {st['dead_pisots']} | VALID PISOT: {st['valid_pisots']}",
         '',
     ]
     for r in new_rows[-5:]:
@@ -252,6 +276,9 @@ def main():
             'session_completed': max(0, st['completed_tasks'] - base_done),
             'surv_done': st['surv_done'],
             'surv_active': st['surv_active'],
+            'dead_pisots': st['dead_pisots'],
+            'valid_pisots': st['valid_pisots'],
+            'pending_lll': st['pending_lll'],
             'active_nodes': st['active_nodes'],
             'coverage_by_t': st['coverage_by_t'],
             'active_tasks': st['active_tasks'],
@@ -279,9 +306,11 @@ def main():
         should_notify = True
         alert_title = None
         if args.ntfy_alerts_only:
-            should_notify = (not first) and (st['completed_tasks'] > prev_done or cur_surv > prev_surv)
-            if cur_surv > prev_surv:
-                alert_title = f"Pisot +{cur_surv - prev_surv} AM-GM Survivor!"
+            should_notify = (not first) and (st['completed_tasks'] > prev_done or cur_surv > prev_surv or st['valid_pisots'] > 0)
+            if st['valid_pisots'] > 0:
+                alert_title = f"!!! VALID PISOT FOUND ({st['valid_pisots']}) !!!"
+            elif cur_surv > prev_surv:
+                alert_title = f"Pisot +{cur_surv - prev_surv} AM-GM Surv (Dead={st['dead_pisots']})"
             elif st['completed_tasks'] > prev_done:
                 alert_title = f"Pisot Task Done ({st['completed_tasks']})"
         prev_done = st['completed_tasks']

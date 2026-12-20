@@ -250,10 +250,21 @@ def filter_lines(case, t, delta, L, lines, trace_k=2):
             assert int(A.LC()) == L, (Qc, A)
             F0, lb, surv = amgm_filter(case, A, d, L, trace_k=trace_k)
             if surv:
-                survivors.append(
-                    {'Q': Qc,
-                     'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
-                     'F0': F0, 'LB': lb})
+                rec = {'Q': Qc,
+                       'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
+                       'F0': F0, 'LB': lb}
+                if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
+                    try:
+                        import stage1_lll
+                        lres = stage1_lll.certify_Q_simplex(
+                            case, delta, Qc, trace_k=trace_k, max_nodes=50000
+                        )
+                        rec['lll_status'] = lres['status']
+                        if lres['pisot_solutions']:
+                            rec['pisot_solutions'] = lres['pisot_solutions']
+                    except Exception:
+                        rec['lll_status'] = 'ERROR'
+                survivors.append(rec)
     return survivors, stats
 
 # ---------- enumeration with Q-cache dedupe + checkpoint ----------
@@ -343,10 +354,21 @@ def run_case(case, t, delta, L, timeout=120, checkpoint=True, batch=2000, trace_
             assert int(A.LC()) == L, (Qc, A)
             F0, lb, surv = amgm_filter(case, A, d, L, trace_k=trace_k)
             if surv:
-                survivors.append(
-                    {'Q': Qc,
-                     'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
-                     'F0': F0, 'LB': lb})
+                rec = {'Q': Qc,
+                       'A_coeffs_asc': reconstruct_A_coeffs(Qc, delta),
+                       'F0': F0, 'LB': lb}
+                if os.environ.get('STAGE2_INLINE_LLL', '1') != '0':
+                    try:
+                        import stage1_lll
+                        lres = stage1_lll.certify_Q_simplex(
+                            case, delta, Qc, trace_k=trace_k, max_nodes=50000
+                        )
+                        rec['lll_status'] = lres['status']
+                        if lres['pisot_solutions']:
+                            rec['pisot_solutions'] = lres['pisot_solutions']
+                    except Exception:
+                        rec['lll_status'] = 'ERROR'
+                survivors.append(rec)
         if checkpoint and (idx + 1) % batch == 0 and idx + 1 < len(lines):
             _atomic_write(ckpt, json.dumps(
                 {'case': case, 't': t, 'delta': delta, 'L': L,
