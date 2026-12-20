@@ -141,7 +141,7 @@ chmod +x ~/run_job.sh
 rm -f ~/pisot_job_done
 
 # Auto-resume on Spot restart via @reboot cron (skips if ~/pisot_job_done exists)
-(crontab -l 2>/dev/null | grep -v 'run_job.sh'; echo '@reboot sleep 10 && [ ! -f \$HOME/pisot_job_done ] && setsid \$HOME/run_job.sh </dev/null >>/tmp/run_job.out 2>&1 &') | crontab -
+(crontab -l 2>/dev/null | grep -v 'run_job.sh' || true; echo '@reboot sleep 10 && [ ! -f \$HOME/pisot_job_done ] && setsid \$HOME/run_job.sh </dev/null >>/tmp/run_job.out 2>&1 &') | crontab -
 
 setsid ~/run_job.sh </dev/null >/tmp/run_job.out 2>&1 &
 sleep 5
