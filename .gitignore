@@ -29,5 +29,6 @@ muse-resume/pipeline/status_live.json
 muse-resume/pipeline/*.zip
 muse-resume/pipeline/stage2_results_shard*.jsonl
 cluster/pilot_results/
+cluster/hunt_results/
 slurm-*.out
 slurm-*.err
