@@ -96,14 +96,14 @@ notify() {
 
 BENCH_SUMMARY=\"auto-bench skipped\"
 if [ \"$AUTO_BENCH\" != \"0\" ] && [ ! -f startup_bench.txt ]; then
-  BENCH_SUMMARY=\"\\\$(python3 \\\"\\\$HOME/pisot-search/cluster/startup_bench.py\\\" --workers $WORKERS --t-min $T_MIN --t-max $T_MAX --hourly-usd $HOURLY_USD 2>&1 || echo 'bench failed')\"
-  echo \"\\\$BENCH_SUMMARY\" > startup_bench.txt
+  BENCH_SUMMARY=\"\$(python3 \"\$HOME/pisot-search/cluster/startup_bench.py\" --workers $WORKERS --t-min $T_MIN --t-max $T_MAX --hourly-usd $HOURLY_USD 2>&1 || echo 'bench failed')\"
+  echo \"\$BENCH_SUMMARY\" > startup_bench.txt
 elif [ -f startup_bench.txt ]; then
   BENCH_SUMMARY=\"Resumed from checkpoint (prior bench cached)\"
 fi
 
-notify 'GCP Pisot Started' \"$MACHINE_TYPE ($WORKERS vCPUs, v0.5, budget=\\\$$MAX_BUDGET_USD) t=$T_MIN..$T_MAX.
-\\\$BENCH_SUMMARY
+notify 'GCP Pisot Started' \"$MACHINE_TYPE ($WORKERS vCPUs, v0.5, budget=\$$MAX_BUDGET_USD) t=$T_MIN..$T_MAX.
+\$BENCH_SUMMARY
 Live dashboard: https://d-day.github.io/pisot-search/dashboard.html\"
 
 setsid python3 -u watch_status.py -i \"\$NTFY_INTERVAL\" \
