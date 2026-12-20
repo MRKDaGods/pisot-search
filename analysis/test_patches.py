@@ -2,7 +2,8 @@
 import json, math, os, sys
 from fractions import Fraction
 
-REPO = r'C:\Users\Drew\pisot-trace-minus2'
+# Repo root: PISOT_REPO env override, else the checkout containing this file.
+REPO = os.environ.get('PISOT_REPO') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MUSE = os.path.join(REPO, 'muse-resume')
 sys.path.insert(0, os.path.join(MUSE, 'pipeline'))
 

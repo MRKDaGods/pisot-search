@@ -112,3 +112,18 @@ Fix, no whole-task timeout can stall/crash the worker now:
   --max-subtasks N for bounded tests; state checkpointed on pause.
 Restart (preserves stage2_results.jsonl completed tasks):
   cd ~/workspace/pisot-trace-minus2/pipeline && nice -n 5 python3 worker.py --t-max 17 --caps-mode weaker --window 4 --sub-timeout 120
+
+## Update 2026-12-20 enum_q v0.4 (moment + energy bounds, leaf factored AM-GM)
+Full write-up, proofs and measurements: docs/FABLE_OPTIMIZATION_RESULTS.md.
+- enum_q.c (all non-RAW modes): Toeplitz feasibility + Verblunsky bound on the unit-circle
+  power sums c_1..c_n, energy-LP bound (Cohn-Kumar majorant bank) as per-candidate prune and
+  as E_n interval, exact leaf-level factored AM-GM for cyclotomic factors of degree <= 3.
+  ENUM_Q_VB=0 and ENUM_Q_LEAF_FACTORED=0 restore the v0.3 tree / leaf set.
+- Same CLI, same output format; emitted Q lines are a subset of v0.3's that contains every
+  Stage-2 survivor, so existing split checkpoints and A1/B0 qcaches remain valid.
+- B9 d1 L4: 313.1M -> 8.4M nodes, 5191 -> 19 Q. B10 d1 L2 completes in 4 s (1.15M nodes).
+- Gates: bench_trace1.py (420/420, and 804/804 with --d-max 16), stage1_lll.py --self-test,
+  analysis/test_patches.py, analysis/test_v04_bounds.py, analysis/parity_slices.py.
+- factor_branch2.py + ENUM_Q_F / ENUM_Q_S: experimental fixed-factor mode. Parity-checked,
+  but it does not reduce nodes (S = {} keeps ~70% of the tree); not wired into worker.py.
+- Windows build: gcc -O3 -march=native -o enum_q.exe enum_q.c -lm
