@@ -127,3 +127,13 @@ Full write-up, proofs and measurements: docs/FABLE_OPTIMIZATION_RESULTS.md.
 - factor_branch2.py + ENUM_Q_F / ENUM_Q_S: experimental fixed-factor mode. Parity-checked,
   but it does not reduce nodes (S = {} keeps ~70% of the tree); not wired into worker.py.
 - Windows build: gcc -O3 -march=native -o enum_q.exe enum_q.c -lm
+
+## Update 2026-12-20 enum_q v0.5 (tail penalty)
+docs/FABLE_OPTIMIZATION_RESULTS.md section 9.
+- For levels (t+1)/2 < n <= t-2 the power sums c_{n+1..2n-1} are affine in the unknown
+  coefficients; a certified least-squares bound on their energy tightens the energy-LP bound.
+  Exact __int128 rows, dual (Cauchy-Schwarz) certificate, O(1) per candidate.
+- 2.1x-3.2x fewer nodes and 1.6x-2.2x less time than v0.4 at t = 9..11; same output lines.
+- ENUM_Q_TAIL=0 restores the v0.4 tree. Gate: analysis/parity_tail.py (output must be identical
+  with and without the penalty; 100,145 Q lines over 63 tasks).
+

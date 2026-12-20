@@ -11,6 +11,9 @@
   [5] Leaf factored AM-GM: |D'(w)| formula and the coarse factored bound are consistent with
       stage2.amgm_filter (bound <= exact factored bound; equality when the remainder is
       irreducible).
+  [6] v0.5 tail penalty: the power sums c_{p+1..2p+1} are affine in the unknown coefficients
+      (checked against the true values at 40 digits), and the energy bound minus the
+      least-squares tail minimum is still >= the true value.
 
 Run:  python3 analysis/test_v04_bounds.py
 """
@@ -268,10 +271,92 @@ def test_leaf_factored(trials=60):
     print(f'    PASS: coarse bound <= exact factored bound on {done} Q, equality on {eq} fully-split cases')
 
 
+def tail_rows(a, p, t):
+    """Affine tail rows for the known prefix a_0..a_p of the palindromic monic z-polynomial
+    (degree 2t):  for k = p+1..2p+1,
+        c_k = c0_k + sum_{j=p+1}^{t} g_k[j] a_j ,
+    from  c_k = c^{(p)}_k - k sum_{j=p+1}^{k} a_j h_{k-j},  1/Ahat_p = sum_m h_m x^m,
+    c^{(p)} = power sums of the truncated Ahat_p, and a_j = a_{2t-j} for j > t."""
+    K = 2 * p + 1
+    h = [mp.mpf(1)] + [mp.mpf(0)] * K
+    for m in range(1, K + 1):
+        h[m] = -mp.fsum(a[i] * h[m - i] for i in range(1, min(m, p) + 1))
+    cp = [mp.mpf(0)] * (K + 1)
+    for k in range(1, K + 1):
+        cp[k] = -(mp.fsum(a[i] * cp[k - i] for i in range(1, min(k - 1, p) + 1)) + (k * a[k] if k <= p else 0))
+    rows = {}
+    for k in range(p + 1, K + 1):
+        c0 = cp[k]; g = {j: mp.mpf(0) for j in range(p + 1, t + 1)}
+        for j in range(p + 1, min(k, 2 * t) + 1):
+            jj = j if j <= t else 2 * t - j
+            coef = -k * h[k - j]
+            if jj <= p:
+                c0 += coef * a[jj]
+            else:
+                g[jj] += coef
+        rows[k] = (c0, g)
+    return rows
+
+
+def test_tail(trials=120):
+    print(f'[6] v0.5 tail penalty: affine tail rows and penalised energy bound, {trials} configurations ...')
+    rnd = random.Random(19)
+    worst = mp.inf; npen = 0
+    for _ in range(trials):
+        t = rnd.randint(4, 9); N = 2 * t
+        th = sorted(min(math.pi - 0.02, max(0.02, (j + 0.5) * math.pi / t + rnd.gauss(0, 0.25 / t))) for j in range(t))
+        if min(b - a for a, b in zip(th, th[1:])) < 1e-3:
+            continue
+        th = [mp.mpf(x) for x in th]
+        atoms = th + [-x for x in th]
+        # monic palindromic coefficients a_0..a_2t from the roots
+        a = [mp.mpf(1)]
+        for ang in th:   # multiply by z^2 - 2cos(ang) z + 1
+            c2 = -2 * mp.cos(ang); new = [mp.mpf(0)] * (len(a) + 2)
+            for i, v in enumerate(a):
+                new[i] += v; new[i + 1] += c2 * v; new[i + 2] += v
+            a = new
+        c = [mp.fsum(mp.cos(k * x) for x in atoms) for k in range(2 * t)]
+        n = rnd.randint(max(2, (t + 3) // 2), t - 1)      # level; known prefix p = n - 1
+        p = n - 1
+        rows = tail_rows(a, p, t)
+        for k, (c0, g) in rows.items():                    # affine identity with the true coefficients
+            val = c0 + mp.fsum(g[j] * a[j] for j in g)
+            assert abs(val - c[k]) < mp.mpf(10) ** -22, f'tail row k={k} wrong: {val} vs {c[k]}'
+        # penalised bound: rows k = n+1..2n-1, unknowns a_{n+1..t} (a_n = true value)
+        sites = rnd.choice([[], [(math.pi, 0.5)], [(math.pi, 0.5), (0.0, 0.5)]])
+        M = 2 * N
+        kap, _ = ck(M)
+        ks = [k for k in range(n + 1, 2 * n) if k < M]
+        unk = list(range(n + 1, t + 1))
+        if len(ks) <= len(unk):
+            continue
+        off = {k: mp.fsum(q * mp.cos(k * sth) for sth, q in sites) for k in ks}
+        b = [rows[k][0] + rows[k][1][n] * a[n] + off[k] for k in ks]
+        G = mp.matrix(len(ks), len(unk))
+        for i, k in enumerate(ks):
+            for jx, j in enumerate(unk):
+                G[i, jx] = rows[k][1][j]
+        W = mp.diag([-kap[k] for k in ks])
+        x = mp.lu_solve(G.T * W * G, -(G.T * W * mp.matrix(b)))
+        r = G * x + mp.matrix(b)
+        pen = mp.fsum(-kap[k] * r[i] ** 2 for i, k in enumerate(ks))
+        true_tail = mp.fsum(-kap[k] * (c[k] + off[k]) ** 2 for k in ks)
+        assert pen <= true_tail + mp.mpf(10) ** -18
+        true = mp.fsum(mp.log(abs(2 * mp.sin((atoms[i] - atoms[j]) / 2)))
+                       for i in range(N) for j in range(N) if i != j)
+        true += mp.fsum(2 * q * mp.log(abs(2 * mp.sin((x_ - sth) / 2))) for x_ in atoms for sth, q in sites)
+        slack = energy_bound(N, c, sites, M, n) - pen - true
+        worst = min(worst, slack); npen += 1
+        assert slack > -mp.mpf(10) ** -18, f'PENALISED BOUND VIOLATED: slack={slack} t={t} n={n}'
+    print(f'    PASS: affine rows exact; penalised bound >= true log D on {npen} cases (min slack {float(worst):.4f})')
+
+
 if __name__ == '__main__':
     test_majorant()
     test_energy_random()
     test_toeplitz()
     test_controls()
     test_leaf_factored()
+    test_tail()
     print('\nALL v0.4 BOUND TESTS PASSED!')

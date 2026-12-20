@@ -13,14 +13,18 @@
 //   A1B0        : shared A1/B0 qcache mode (prunes only when min(lb_A1, lb_B0) > F0)
 // Optional env ENUM_Q_TRACE: negative trace k (default 2; use 1 for trace -1)
 //
-// v0.4 additions (active in every non-RAW mode; see docs/FABLE_OPTIMIZATION_RESULTS.md):
+// v0.4 / v0.5 additions (active in every non-RAW mode; see docs/FABLE_OPTIMIZATION_RESULTS.md):
 //   * Toeplitz (Caratheodory) feasibility of the unit-circle power sums c_1..c_n and the
 //     Verblunsky product bound on D = disc(f)^2 f(0)^a |f(4)|^b;
 //   * energy-LP bound (Cohn-Kumar majorants, bank M = N..3N+2, fractional charges at -1/+1)
 //     on log D from c_1..c_n, used both as a per-candidate prune and as an exact interval
 //     for E_n before the candidate loop;
-//   * leaf-level factored AM-GM with the cyclotomic factors of Q (deg <= 3) split off exactly.
+//   * leaf-level factored AM-GM with the cyclotomic factors of Q (deg <= 3) split off exactly;
+//   * (v0.5) tail penalty: for levels (t+1)/2 < n <= t-2 the power sums c_{n+1..2n-1} are
+//     affine in the unknown coefficients, and a certified least-squares bound on their energy
+//     tightens the energy-LP bound before any per-candidate work.
 //   ENUM_Q_VB=0            disables the Toeplitz + energy-LP prunes (v0.3 tree)
+//   ENUM_Q_TAIL=0          disables the v0.5 tail penalty (v0.4 tree)
 //   ENUM_Q_LEAF_FACTORED=0 disables the leaf factored test (v0.3 leaf set)
 // Experimental fixed-factor mode (driver: factor_branch2.py), modes A0/A1/B0/B1 only:
 //   ENUM_Q_F=3,4,5,7  cyclotomic indices m: Q_rem coprime to every h_m
@@ -555,6 +559,202 @@ static inline int smode_prune(int n, double Q0_max, double Q4_max){
   return (lbmin > F);
 }
 
+// ---- v0.5 tail penalty: the unknown middle coefficients cannot zero the next power sums ----
+// Write Ahat(x) = sum_i a_i x^i (a_i = A_i/L, palindromic, a_0 = 1).  With a_0..a_p known and
+// U(x) = sum_{j>p} a_j x^j,   -sum_k c_k x^k / k = log Ahat = log Ahat_p + U/Ahat_p + O(x^{2p+2}),
+// so for p < k <= 2p+1 the power sum c_k is an AFFINE function of the unknown a_{p+1..t}:
+//     c_k = c^{(p)}_k - k sum_{j=p+1}^{k} a_j h_{k-j},     1/Ahat_p = sum_m h_m x^m,
+// (c^{(p)}_k = power sums of the truncated Ahat_p; a_j = a_{2t-j} for j > t).
+// At a level-n node (p = n-1 known, A_n the candidate) the rows k = n+1..2n-1 are affine in
+// A_n and in the u = t-n later unknowns.  With more rows than unknowns the tail energy
+//     sum_{k=n+1}^{2n-1} |kappa_k| (c_k + off_k)^2
+// has a positive minimum over the later unknowns, a quadratic in A_n, and the energy-LP bound
+// (valid for every truncation order) improves by it.
+// Rigor: rows are built exactly in __int128 (scaled by L^k; a row that could overflow ends the
+// list, which only weakens the bound).  The minimum is bounded below by a dual certificate:
+// for ANY lambda,  sum_k w_k r_k^2 >= (lambda.b + (G^T lambda).x)^2 / sum_k lambda_k^2/w_k,
+// with |x_j| = |A_j| <= L*C(2t,j).  lambda comes from a Gram-Schmidt projection done once per
+// node (double, refined in long double); its inexactness only enters through explicitly
+// bounded terms, so it affects the strength of the bound but not its validity.
+// The penalty is evaluated per candidate in O(1), before any other per-candidate work.
+// ENUM_Q_TAIL=0 switches it off (v0.4 tree).
+int tp_on=1, tp_nm=0, tp_mem_[4];
+__int128 HZ_[64], AZL_[64];   // H_m = L^m h_m (fixed by A_1..A_m);  AZL_i = A_i L^{i-1}
+double hzm_[64], azlm_[64], azm_[64], szm_[64], lpd_[64];   // magnitudes (double)
+int hz_ok_[64];
+long double tp_B_[64];        // |A_j| <= L*C(2t,j)
+long double tp_sw_[4][64];    // sqrt(|kappa_k|) per member
+long long tp_prunes=0, tp_nodes=0;
+#define TPU 8
+typedef struct { long double n0,n1,n2,d0,d1,d2,d1a,e0,e1,e2; } tp_coef_t;
+// exact-or-correctly-rounded __int128 -> long double without the libgcc call on the fast path
+static inline long double i128_ld(__int128 v){
+  if(v == (__int128)(long long)v) return (long double)(long long)v;
+  int neg = v < 0; unsigned __int128 a = neg ? -(unsigned __int128)v : (unsigned __int128)v;
+  long double r = (long double)(unsigned long long)(a>>64)*18446744073709551616.0L + (long double)(unsigned long long)a;
+  return neg ? -r : r;
+}
+static inline double i128_absd(__int128 v){ return (double)fabsl(i128_ld(v)); }
+tp_coef_t tp_cf_[64][4][2];   // [level][member][variant]
+int tp_ready_[64];
+
+static inline void hz_extend(int n){
+  hz_ok_[n]=0;
+  if(!hz_ok_[n-1] || ipowL_[n]==0) return;
+  azm_[n] = i128_absd(AZ_[n]); azlm_[n] = azm_[n]*lpd_[n-1]; szm_[n] = i128_absd(SZ_[n]);
+  if(azlm_[n] > 1e36) return;
+  AZL_[n] = AZ_[n]*ipowL_[n-1];
+  double mg=0.0;
+  for(int i=1;i<=n;i++) mg += azlm_[i]*hzm_[n-i];
+  if(mg > 1e36) return;
+  __int128 s=0;
+  for(int i=1;i<=n;i++) s += AZL_[i]*HZ_[n-i];
+  HZ_[n] = -s; hzm_[n] = i128_absd(HZ_[n]); hz_ok_[n]=1;
+}
+
+// Exact affine tail rows for the known prefix A_0..A_p (p = n-1) at a level-n node.
+// For r = 0..R-1, k = n+1+r:
+//   c_k = gb[r] + gx[r]*(A_n - x0) + sum_{i<u} G[r][i]*A_{n+1+i},   u = t-n.
+// Returns R (0 if unusable).
+static int tp_build(int n, __int128 x0, long double *gb, long double *gx, long double G[][TPU]){
+  int p = n-1, u = t-n;
+  if(p < 1 || u < 1 || u > TPU || !hz_ok_[p]) return 0;
+  int K = 2*p + 1;
+  __int128 CN[64]; double cnm[64];
+  for(int k=1;k<=p;k++){ CN[k]=SZ_[k]; cnm[k]=szm_[k]; }
+  double x0m = i128_absd(x0);
+  int R = 0;
+  for(int k=p+1;k<=K;k++){
+    if(ipowL_[k]==0) break;
+    double mg=0.0;
+    for(int i=1;i<=p;i++) mg += azlm_[i]*cnm[k-i];
+    if(mg > 1e36) break;
+    __int128 s=0;
+    for(int i=1;i<=p;i++) s += AZL_[i]*CN[k-i];
+    CN[k] = -s; cnm[k] = i128_absd(CN[k]);
+    if(k == n) continue;                       // row k = n is the level-n term itself
+    __int128 cst = CN[k], g[TPU+1];
+    double cm = cnm[k]; int bad=0;
+    for(int i=0;i<=u;i++) g[i]=0;
+    for(int j=p+1;j<=k;j++){
+      int jp = (j<=t) ? j : 2*t-j;
+      double fm = (double)k*lpd_[j-1]*hzm_[k-j];
+      if(ipowL_[j-1]==0 || fm > 1e28){ bad=1; break; }
+      __int128 f = (__int128)k*ipowL_[j-1]*HZ_[k-j];
+      if(jp<=p){
+        double m2 = fm*azm_[jp];
+        if(m2 > 1e35){ bad=1; break; }
+        cm += m2; cst -= f*AZ_[jp];
+      } else g[jp-n] -= f;                     // index 0 <-> A_n, i+1 <-> A_{n+1+i}
+    }
+    if(bad) break;
+    { double gm = i128_absd(g[0])*x0m; if(gm > 1e35 || cm + gm > 1e36) break; cst += g[0]*x0; }
+    long double pk = (long double)ipowL_[k];
+    gb[R] = i128_ld(cst)/pk;
+    gx[R] = i128_ld(g[0])/pk;
+    for(int i=0;i<u;i++) G[R][i] = i128_ld(g[i+1])/pk;
+    R++;
+  }
+  return R;
+}
+
+// Per-node preparation: for each tail member and variant, the certified penalty as a function of
+// X = A_n - x0:  P(X) >= ( |n0 + n1 X + n2 X^2| - (e0 + e1|X| + e2 X^2) )_+^2 / ((d0 + 2 d1 X + d2 X^2)(1+gam)).
+static void tp_node_prepare(int n, __int128 x0, int nv, const int *vars){
+  tp_ready_[n]=0;
+  long double gb[64], gx[64], G[64][TPU];
+  int u = t-n, R = tp_build(n, x0, gb, gx, G);
+  if(R <= u) return;
+  const long double gam = 256.0L*1.0842021724855044e-19L;
+  for(int q=0;q<tp_nm;q++){
+    int rows[64], nr=0;
+    long double sw[64];
+    for(int r=0;r<R;r++){ int k=n+1+r; if(k<64 && tp_sw_[q][k] > 0.0L){ rows[nr]=r; sw[nr]=tp_sw_[q][k]; nr++; } }
+    if(nr <= u){ for(int v=0;v<nv;v++){ tp_coef_t z={0,0,0,1,0,0,0,1e300L,0,0}; tp_cf_[n][q][v]=z; } continue; }
+    // Projection residuals of sw*gx and sw*bb against the weighted columns C_i = sw*G_i:
+    // Gram-Schmidt in double (fast), then one refinement step in long double against the
+    // actual columns (normal equations solved with the double R factor), which restores
+    // long-double-level orthogonality.  Any vector is admissible in the certificate, so the
+    // quality of this step affects only the strength of the bound.
+    long double C[TPU][64];
+    double Qd[TPU][64], Rd[TPU][TPU]; int qi[TPU], nq=0;
+    for(int i=0;i<u;i++){
+      double col[64], nrm0=0.0;
+      for(int a=0;a<nr;a++){ C[i][a]=sw[a]*G[rows[a]][i]; col[a]=(double)C[i][a]; nrm0+=col[a]*col[a]; }
+      if(nrm0 <= 0.0) continue;
+      double rr[TPU];
+      for(int z=0;z<nq;z++) rr[z]=0.0;
+      for(int pass=0;pass<2;pass++) for(int z=0;z<nq;z++){
+        double d=0.0; for(int a=0;a<nr;a++) d+=Qd[z][a]*col[a];
+        for(int a=0;a<nr;a++) col[a]-=d*Qd[z][a];
+        rr[z]+=d;
+      }
+      double nrm=0.0; for(int a=0;a<nr;a++) nrm+=col[a]*col[a];
+      if(nrm <= 1e-20*nrm0) continue;            // numerically dependent column: leave it out
+      nrm=sqrt(nrm);
+      for(int a=0;a<nr;a++) Qd[nq][a]=col[a]/nrm;
+      for(int z=0;z<nq;z++) Rd[z][nq]=rr[z];
+      Rd[nq][nq]=nrm; qi[nq]=i; nq++;
+    }
+    long double rg[64];
+    #define TP_PROJECT(SRC, DST) do{ \
+      double w_[64]; \
+      for(int a=0;a<nr;a++) w_[a]=(double)(SRC)[a]; \
+      for(int pass=0;pass<2;pass++) for(int z=0;z<nq;z++){ \
+        double d=0.0; for(int a=0;a<nr;a++) d+=Qd[z][a]*w_[a]; \
+        for(int a=0;a<nr;a++) w_[a]-=d*Qd[z][a]; } \
+      for(int a=0;a<nr;a++) (DST)[a]=(long double)w_[a]; \
+      /* refinement: DST -= C y,  R^T R y = C^T DST */ \
+      double g_[TPU], y_[TPU]; \
+      for(int z=0;z<nq;z++){ long double s_=0.0L; for(int a=0;a<nr;a++) s_+=C[qi[z]][a]*(DST)[a]; g_[z]=(double)s_; } \
+      for(int z=0;z<nq;z++){ double s_=g_[z]; for(int y=0;y<z;y++) s_-=Rd[y][z]*y_[y]; y_[z]=s_/Rd[z][z]; } \
+      for(int z=nq-1;z>=0;z--){ double s_=y_[z]; for(int y=z+1;y<nq;y++) s_-=Rd[z][y]*y_[y]; y_[z]=s_/Rd[z][z]; } \
+      for(int z=0;z<nq;z++){ long double yz=(long double)y_[z]; for(int a=0;a<nr;a++) (DST)[a]-=yz*C[qi[z]][a]; } \
+    }while(0)
+    { long double src_[64]; for(int a=0;a<nr;a++) src_[a]=sw[a]*gx[rows[a]]; TP_PROJECT(src_, rg); }
+    for(int v=0;v<nv;v++){
+      int vv = vars[v];
+      long double bb[64], rb[64];
+      { long double src_[64];
+        for(int a=0;a<nr;a++){ bb[a]=gb[rows[a]]+(long double)ck_offt_[vv][n+1+rows[a]]; src_[a]=sw[a]*bb[a]; }
+        TP_PROJECT(src_, rb); }
+      // lambda(X) = sw*(rb + X rg);  residual row value = bb + X gx + G.x
+      tp_coef_t c; long double a0=0,a1=0,a2=0;
+      c.n0=c.n1=c.n2=c.d0=c.d1=c.d2=c.d1a=0.0L;
+      for(int a=0;a<nr;a++){
+        long double lb_=sw[a]*rb[a], lg_=sw[a]*rg[a], gxa=gx[rows[a]];
+        c.n0 += lb_*bb[a]; c.n1 += lb_*gxa + lg_*bb[a]; c.n2 += lg_*gxa;
+        a0 += fabsl(lb_*bb[a]); a1 += fabsl(lb_*gxa) + fabsl(lg_*bb[a]); a2 += fabsl(lg_*gxa);
+        c.d0 += rb[a]*rb[a]; c.d1 += rb[a]*rg[a]; c.d1a += fabsl(rb[a]*rg[a]); c.d2 += rg[a]*rg[a];
+      }
+      c.e0 = gam*a0; c.e1 = gam*a1; c.e2 = gam*a2;
+      for(int i=0;i<u;i++){
+        long double eb=0,eg=0,sb=0,sg=0;
+        for(int a=0;a<nr;a++){
+          long double gi=G[rows[a]][i], pb=sw[a]*rb[a]*gi, pg=sw[a]*rg[a]*gi;
+          eb+=pb; eg+=pg; sb+=fabsl(pb); sg+=fabsl(pg);
+        }
+        c.e0 += (fabsl(eb) + gam*sb)*tp_B_[n+1+i];
+        c.e1 += (fabsl(eg) + gam*sg)*tp_B_[n+1+i];
+      }
+      tp_cf_[n][q][v]=c;
+    }
+  }
+  tp_ready_[n]=1; tp_nodes++;
+}
+
+// Certified tail penalty for candidate offset X = A_n - x0 (small exact integer).
+static inline double tp_pen(int n, int q, int v, long double X){
+  const tp_coef_t *c = &tp_cf_[n][q][v];
+  long double ax = fabsl(X), X2 = X*X;
+  long double num = fabsl(c->n0 + c->n1*X + c->n2*X2) - (c->e0 + c->e1*ax + c->e2*X2);
+  // upper bound on den = sum_k (rb_k + X rg_k)^2, including the rounding of its three sums
+  long double den = c->d0 + 2.0L*c->d1*X + c->d2*X2
+                  + 2.7755575615628914e-17L*(c->d0 + 2.0L*c->d1a*ax + c->d2*X2);
+  if(num <= 0.0L || den <= 0.0L) return 0.0;
+  return (double)(num*num/den*(1.0L-1e-12L));
+}
+
 static inline double eval_poly(double *g,int deg,double x){
   double v=0; for(int i=0;i<=deg;i++) v=v*x+g[i]; return v;
 }
@@ -719,7 +919,7 @@ void rec(int k,double *g,double *roots){
   double req4 = cur_q4_floor / L - 1e-9;
 
   // v0.4: exact moment base values for this node and necessary E-interval from the energy LP
-  int vb_use = 0; __int128 vb_azb = 0, vb_sb = 0;
+  int vb_use = 0; __int128 vb_azb = 0, vb_sb = 0; long double nd_cb = 0.0L, nd_sl = 0.0L;
   if(vb_on && mode!=MODE_RAW && n>=2 && Emax>=Emin){
     vb_use = vb_prepare(n, Emax, &vb_azb, &vb_sb);
     if(vb_use){
@@ -728,6 +928,7 @@ void rec(int k,double *g,double *roots){
       // c_n(E) = cb - sgn (n/L) E,  sgn = (-1)^n
       double cb = (double)((long double)vb_sb / (long double)ipowL_[n]);
       double sl = (double)n / L;
+      nd_cb = (long double)vb_sb / (long double)ipowL_[n]; nd_sl = (long double)n / (long double)L;
       double ea, eb;
       if(n&1){ ea = (clo - cb)/sl; eb = (chi - cb)/sl; }   // c = cb + sl E
       else   { ea = (cb - chi)/sl; eb = (cb - clo)/sl; }   // c = cb - sl E
@@ -740,12 +941,49 @@ void rec(int k,double *g,double *roots){
       if(cut > 0) ck_range_cut += cut;
     }
   }
+  // v0.5: per-node tail-penalty preparation (A_n = azb + (-1)^n E, centred at E = Emin)
+  long long tp_E0 = Emin; int tp_nv = 0, tp_vars[2], tp_vA[2], tp_vD[2]; double tp_req[2] = {-1e300, -1e300};
+  tp_ready_[n] = 0;
+  if(tp_on && vb_use && !smode && n <= t - 2 && Emax >= Emin && 2*n - 1 > t){
+    if(mode==MODE_A0){ tp_vars[0]=1; tp_vA[0]=1; tp_vD[0]=0; tp_nv=1; }
+    else if(mode==MODE_A1){ tp_vars[0]=1; tp_vA[0]=1; tp_vD[0]=1; tp_nv=1; }
+    else if(mode==MODE_B0){ tp_vars[0]=0; tp_vA[0]=0; tp_vD[0]=0; tp_nv=1; }
+    else if(mode==MODE_B1){ tp_vars[0]=1; tp_vA[0]=0; tp_vD[0]=1; tp_nv=1; }
+    else { tp_vars[0]=1; tp_vA[0]=1; tp_vD[0]=1; tp_vars[1]=0; tp_vA[1]=0; tp_vD[1]=0; tp_nv=2; }
+    __int128 x0 = (n&1) ? (vb_azb - (__int128)Emin) : (vb_azb + (__int128)Emin);
+    tp_node_prepare(n, x0, tp_nv, tp_vars);
+    for(int v=0;v<tp_nv;v++){
+      tp_req[v] = -1e300;
+      for(int a=0;a<ci_nalt;a++) if(ci_v_[a][0]==tp_vars[v]) tp_req[v] = ci_req_[a][0];
+    }
+  }
 
   for(long long E=Emin;E<=Emax;E++){
     if(n==t && par_B0 && (E&1)) continue;
     E_[n]=E;
     double c=((n%2==0)?1.0:-1.0)*((double)E/L);
     double Ewn=0.0;
+
+    // v0.5 early tail test (before any per-candidate work): necessary condition
+    //   const + s_{n-1} + kappa_n (c_n + off)^2 - tail_penalty(X) >= req0   for some variant.
+    if(tp_ready_[n]){
+      double cn = (double)((n&1) ? (nd_cb + nd_sl*(long double)E) : (nd_cb - nd_sl*(long double)E));
+      long double X = (n&1) ? -(long double)(E - tp_E0) : (long double)(E - tp_E0);
+      int dead = 1;
+      for(int v=0; v<tp_nv && dead; v++){
+        int vv = tp_vars[v], vdead = 0;
+        double x = cn + ck_offt_[vv][n], x2 = x*x;
+        for(int q=0;q<tp_nm && !vdead;q++){
+          double pen = tp_pen(n, q, v, X);
+          if(pen <= 0.0) continue;
+          int m = tp_mem_[q];
+          double bnd = ck_const_[vv][m] + ck_s_[vv][n-1][m] + ck_kap_T_[n][m]*x2 - pen;
+          if(bnd < tp_req[v] - 1e-6*(1.0 + fabs(bnd))) vdead = 1;
+        }
+        if(!vdead) dead = 0;
+      }
+      if(dead){ tp_prunes++; continue; }
+    }
 
     // --- Pre-root-finding exact in-tree prunes (n >= 2) ---
     if(n>=2){
@@ -817,6 +1055,22 @@ void rec(int k,double *g,double *roots){
           double ck0, ck1;
           double lb_ck = vb_ck_mode_lb(n, Q0_max, Q4_max, &ck0, &ck1);
           if(lb_ck > cur_F0 * (1.0 + 1e-6)){ vb_prunes++; continue; }
+          if(tp_ready_[n]){
+            long double X = (n&1) ? -(long double)(E - tp_E0) : (long double)(E - tp_E0);
+            int dead = 1;
+            for(int v=0; v<tp_nv && dead; v++){
+              int vv = tp_vars[v], ia = tp_vA[v], dl = tp_vD[v], vdead = 0;
+              for(int q=0;q<tp_nm && !vdead;q++){
+                double pen = tp_pen(n, q, v, X);
+                if(pen <= 0.0) continue;
+                int m = tp_mem_[q];
+                double lb = vb_whole_lb(ia, dl, ck_const_[vv][m] + ck_s_[vv][n][m] - pen, Q0_max, Q4_max);
+                if(lb > cur_F0*(1.0+1e-6)) vdead = 1;
+              }
+              if(!vdead) dead = 0;
+            }
+            if(dead){ tp_prunes++; continue; }
+          }
           if(vb_levinson(n)){ vb_infeasible++; continue; }
           if(tz_ok_[n]){
             double lb_tp = vb_toep_mode_lb(n, Q0_max, Q4_max, ck0, ck1);
@@ -825,8 +1079,9 @@ void rec(int k,double *g,double *roots){
           if(astra_on && n >= astra_min_n && n < t){
             if(astra_mode_prune(n, Q0_max, Q4_max, ck0, ck1)){ astra_prunes++; continue; }
           }
+          hz_extend(n);
         }
-      } else { vb_ok_[n] = 0; tz_ok_[n] = 0; }
+      } else { vb_ok_[n] = 0; tz_ok_[n] = 0; hz_ok_[n] = 0; }
 
       // 4s. S-mode exact leaf test: factored AM-GM with exact disc(f_rem), f0, f4 and R_g
       if(smode && n == t){
@@ -948,6 +1203,8 @@ int main(int argc,char**argv){
     if(tk && tk[0]) trace_k = atoi(tk);
     const char *vb=getenv("ENUM_Q_VB");
     if(vb && vb[0]=='0') vb_on = 0;
+    const char *tpe=getenv("ENUM_Q_TAIL");
+    if(tpe && tpe[0]=='0') tp_on = 0;
     const char *lfe=getenv("ENUM_Q_LEAF_FACTORED");
     if(lfe && lfe[0]=='0') lf_on = 0;
     const char *ae=getenv("ENUM_Q_ASTRA");
@@ -1194,6 +1451,14 @@ int main(int argc,char**argv){
       ck_nb++;
     }
     if(ck_nb == 0){ vb_on = 0; if(smode){ fprintf(stderr,"S-mode needs the energy bank\n"); return 2; } }
+    // tail-penalty member: M ~ 2N (any bank member gives a valid bound; one is enough in practice)
+    tp_nm = 0;
+    { int want[1] = {2*N};
+      for(int q=0;q<1;q++){ int idx = want[q] - Mlo; if(idx >= ck_nb) idx = ck_nb-1; if(idx >= 0){ int dup=0; for(int z=0;z<tp_nm;z++) if(tp_mem_[z]==idx) dup=1; if(!dup) tp_mem_[tp_nm++] = idx; } }
+      for(int q=0;q<tp_nm;q++) for(int k=0;k<64;k++){ double w=-ck_kap_T_[k][tp_mem_[q]]; tp_sw_[q][k] = (w > 1e-300) ? sqrtl((long double)w) : 0.0L; }
+    }
+    lpd_[0]=1.0; for(int i=1;i<64;i++) lpd_[i]=lpd_[i-1]*(double)L;
+    for(int j=0;j<64;j++) tp_B_[j] = (j <= 2*t) ? (long double)L*(long double)binom_[2*t][j] : 0.0L;
   }
 
   // Elementary AM-GM lower bound on E1: sum y_j >= t * (q_floor / L)^(1/t)
@@ -1255,6 +1520,7 @@ int main(int argc,char**argv){
       // level-0 / level-1 moment state: c_0 = 2t, Phi_0 = 1
       AZ_[0]=L; SZ_[0]=(__int128)2*t; vb_c_[0]=2.0L*t; vb_phi_[0][0]=1.0L; vb_beta_[0]=2.0L*t;
       vb_sD_[0]=vb_s0_[0]=vb_s4_[0]=0.0L; vb_ok_[0]=1; tz_ok_[0]=1;
+      HZ_[0]=1; hzm_[0]=1.0; hz_ok_[0]=1; hz_ok_[1]=0;
       __int128 azb, sb;
       if(vb_prepare(1, E1, &azb, &sb)){
         vb_set_moment(1, E1, azb, sb);
@@ -1293,6 +1559,7 @@ int main(int argc,char**argv){
           }
         }
         if(dead){ vb_prunes++; continue; }
+        hz_extend(1);
       } else { vb_ok_[1] = 0; tz_ok_[1] = 0; }
     }
     double g[2]={(double)t,-S}; double roots[1]={S/t};
@@ -1305,6 +1572,7 @@ int main(int argc,char**argv){
   if(vb_on && mode!=MODE_RAW) fprintf(stderr," vb_prunes=%lld vb_infeasible=%lld ck_range_cut=%lld bank=%d",vb_prunes,vb_infeasible,ck_range_cut,ck_nb);
   if(lf_on && mode!=MODE_RAW && !smode) fprintf(stderr," leaf_factored_rejects=%lld",lf_rejects);
   if(astra_on && mode!=MODE_RAW && !smode) fprintf(stderr," astra_calls=%lld astra_prunes=%lld astra_bhits=%lld",astra_calls,astra_prunes,astra_budget_hits);
+  if(tp_on && vb_on && mode!=MODE_RAW && !smode) fprintf(stderr," tail_nodes=%lld tail_prunes=%lld",tp_nodes,tp_prunes);
   if(smode) fprintf(stderr," smode nS=%d nF=%d t_full=%d sm_prunes=%lld sm_leaf_rej=%lld",sm_nS,sm_nF,sm_tfull,sm_prunes,sm_leaf_rej);
   fprintf(stderr,"\n");
   return 0;

@@ -255,3 +255,91 @@ the natural next question for a uniform-in-$k$ argument. Both witnesses satisfy 
 
 Existing split checkpoints stay valid: prefix specs are unchanged and v0.4 emits a subset of the v0.3 Q
 lines that still contains every Stage-2 survivor, for both members of a shared `A1B0` cache.
+
+## 8. Production runs with v0.4
+
+Run on a 12-thread desktop (Windows, MinGW gcc 13.2) through the unchanged `worker.py`
+(`--caps-mode certified --workers 10 --window 12 --sub-timeout 120`), then
+`cluster/generate_certificates.py --only trace2`. `bench_trace1.py` was re-run first against the
+upstream `stage2.py` fast filter: 420/420.
+
+### $t=10$ ($d=22..24$): complete
+
+- 33/33 tasks. The 29 that were open (8 resumed from v0.3 split checkpoints, 21 from scratch) took
+  1,162 s wall.
+- 220 AM-GM survivors: 2 (`B10 d1 L2`), 103 (`B10 d1 L3`), 113 (`B10 d1 L4`), 2 (`B10 d1 L5`). All
+  certified empty by `stage1_lll.py` (0.26 s each on average). No trace $-2$ Pisot unit with $d\le24$.
+- Node counts of tasks run entirely with v0.4: `B10 d1 L4` 112.1M, `B10 d1 L6` 258.6M, `B10 d1 L7` 130.7M,
+  `A10 d1 L7` 80.6M, `A10 d1 L8` 27.1M, `B10 d1 L8` 25.5M, `A10 d0 L6` 18.7M, `A10 d0 L5` 16.2M.
+  Ledger rows of resumed tasks mix v0.3 and v0.4 nodes and CPU time.
+- Leaf count is now close to the survivor count: `B10 d1 L4` emitted 116 Q for 113 survivors.
+
+## 9. v0.5: tail penalty (the unknown coefficients cannot zero the next power sums)
+
+The energy bound of §3.2 drops the modes $k>n$ because their sign is known but their size is not.
+At late levels that is wasteful: only $u=t-n$ coefficients are still free, and they control the
+next power sums linearly.
+
+**Lemma.** Let $\hat A(x)=\sum_{i=0}^{2t}a_ix^i$, $a_i=A_i/L$ (palindromic, $a_0=1$), and let
+$a_0..a_p$ be known. Write $1/\hat A_p(x)=\sum_m h_mx^m$ for the truncation $\hat A_p=\sum_{i\le p}a_ix^i$
+and $c^{(p)}_k$ for its power sums. Then for $p<k\le 2p+1$
+$$c_k=c^{(p)}_k-k\sum_{j=p+1}^{k}a_j\,h_{k-j},\qquad a_j=a_{2t-j}\ \text{for}\ j>t,$$
+so $c_k$ is an affine function of the unknown $a_{p+1},\dots,a_t$.
+
+*Proof.* $-\sum_kc_kx^k/k=\log\hat A=\log\hat A_p+\log(1+U/\hat A_p)$ with $U=\sum_{j>p}a_jx^j=O(x^{p+1})$,
+and $\log(1+U/\hat A_p)=U/\hat A_p+O(x^{2p+2})$. $\square$
+
+**Use.** At a level-$n$ node ($p=n-1$ known, $A_n$ the candidate) the rows $k=n+1,\dots,2n-1$ are
+affine in $A_n$ and in the $u$ later unknowns $x$. Since the theorem of §3.2 holds for every truncation
+order,
+$$\log D\ \le\ \text{const}+\sum_{k\le n}\kappa_k(c_k+\text{off}_k)^2-\min_{x}\sum_{k=n+1}^{2n-1}\lvert\kappa_k\rvert\,(c_k(A_n,x)+\text{off}_k)^2 .$$
+The minimum is positive as soon as there are more rows than unknowns, $n-1>t-n$, and it is a convex
+quadratic in $A_n$. The rows are computed once per node; each candidate then costs $O(1)$ and is tested
+before any other per-candidate work. It is applied for $(t+1)/2<n\le t-2$ with the bank member $M\approx2N$
+(using two or three members, or also $n=t-1$, removed a few more nodes but cost more time than it saved).
+
+**Rigor.** The rows are exact: `__int128` integers scaled by $L^k$, with a magnitude check before
+every product; a row that could overflow ends the list, which only weakens the bound. The minimum is
+not taken from the floating-point least-squares solution. For any vector $\lambda$,
+$$\sum_kw_kr_k^2\ \ge\ \frac{\bigl(\lambda\cdot b+(G^{\mathsf T}\lambda)\cdot x\bigr)^2}{\sum_k\lambda_k^2/w_k},\qquad \lvert x_j\rvert=\lvert A_j\rvert\le L\tbinom{2t}{j},$$
+by Cauchy–Schwarz, where $r=b+Gx$ are the exact residual rows. $\lambda$ is the projection residual from
+a Gram–Schmidt pass; whatever it is, the bound holds, and its imperfect orthogonality only enters through
+the explicitly subtracted term $\sum_j\lvert(G^{\mathsf T}\lambda)_j\rvert\,L\binom{2t}{j}$ plus a rounding
+allowance of $256\,\varepsilon_{\text{long double}}$ times the absolute sums.
+
+**Measured** (`analysis/parity_tail.py`, with 10–11 worker processes running on the same 12 threads, so
+absolute times are inflated; ratios are from back-to-back runs):
+
+| Task | v0.4 nodes | v0.5 nodes | nodes | time |
+| :--- | ---: | ---: | ---: | ---: |
+| `B9 d1 L4` | 8,433,704 | 4,015,526 | 2.1× | 1.6× |
+| `B10 d1 L2` | 1,146,388 | 462,057 | 2.5× | 1.8× |
+| `B10 d1 L3` | 22,522,023 | 8,451,326 | 2.7× | 1.9× |
+| `B10 d1 L4` | 112,174,514 | 40,093,757 | 2.8× | 2.0× |
+| `B11 d1 L2` | 6,677,237 | 2,110,389 | 3.2× | 2.2× |
+| whole suite (63 tasks) | 184,681,486 | 71,178,260 | 2.6× | 1.9× |
+
+(Node counts here are with `ENUM_Q_LEAF_FACTORED=0`, see below.) The factor grows by roughly 0.4 per
+unit of $t$ in this range. It is a constant-factor gain on top of v0.4, not a change of growth rate.
+
+**Verification.**
+
+- `analysis/parity_tail.py` (new): the penalty only removes prefixes all of whose completions violate
+  the whole-polynomial AM-GM bound, and every emitted leaf has passed that same bound with its exact
+  discriminant, so the output must not change at all. With the leaf factored test off (large leaf
+  sets), 63 tasks at $t=7..11$ give **100,145 identical Q lines** with and without the penalty,
+  including all 247 recorded survivors of the tasks in the suite (`B9 d1 L3/L4`, `B10 d1 L2/L3/L4`).
+- `bench_trace1.py --d-max 16`: 804/804. `analysis/parity_slices.py`: 68/68.
+- `analysis/test_v04_bounds.py` test 6: the affine rows agree with the true power sums to 40 digits,
+  and the penalised bound stays above the true $\log D$ on 120 random configurations.
+- End-to-end controls (also in `parity_tail.py`), default configuration:
+  the trace $-1$ witness task (`A`, $t=6$, $\delta=1$, $L=1$) emits exactly one Q, the witness (45 nodes);
+  the trace $-2$ witness $P_2$ ($d=38$, $t=17$, $L=1$) is emitted from its $(E_1,E_2,E_3)$ slice, which has
+  3,762 nodes and that single Q; the $L=2$, $d=36$ AM-GM survivor used in `test_patches.py` ($t=16$) is
+  emitted from its slice (3,539,573 nodes, 47 Q). These exercise the exact rows and the certificate at
+  $t=16,17$.
+
+**Limits.** No effect below $n\approx t/2$. The exact rows need $L^k\cdot\binom{2t}{t}$-sized integers to
+fit in 128 bits and the certificate's allowance grows with $\binom{2t}{t}^2$; both degrade silently
+(rows dropped, penalty reduced to zero) rather than unsoundly, but I have not measured the effect
+beyond $t=11$. `ENUM_Q_TAIL=0` restores the v0.4 tree.
