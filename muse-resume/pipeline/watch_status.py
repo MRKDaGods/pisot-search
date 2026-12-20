@@ -170,13 +170,13 @@ def send_telegram(token, chat_id, text):
         return json.loads(resp.read().decode('utf-8'))
 
 
-def send_ntfy(topic, text, title=None):
+def send_ntfy(topic, text, title=None, priority='default'):
     url = f'https://ntfy.sh/{urllib.parse.quote(topic)}'
     t_str = title or f"Pisot [{time.strftime('%H:%M')}]"
     req = urllib.request.Request(
         url,
         data=text.encode('utf-8'),
-        headers={'Title': t_str},
+        headers={'Title': t_str, 'Priority': priority},
         method='POST',
     )
     with urllib.request.urlopen(req, timeout=15) as resp:
@@ -223,7 +223,7 @@ def main():
     ap.add_argument('--telegram-chat-id', type=str, default='')
     ap.add_argument('--ntfy-topic', type=str, default='')
     ap.add_argument('--ntfy-alerts-only', action='store_true',
-                    help='only send ntfy push when completed_tasks or survivor count increases')
+                    help='only send ntfy push when a valid Pisot polynomial is found')
     ap.add_argument('--delay-first', action='store_true')
     ap.add_argument('--status-json', type=str, default=os.path.join(BASE, 'status_live.json'),
                     help='local path to write live dashboard JSON')
@@ -273,6 +273,7 @@ def main():
     t_start = time.time()
     init_st = collect_state()
     base_done = init_st['completed_tasks']
+    prev_valid = init_st['valid_pisots']
     prev_done = base_done
     prev_surv = init_st['surv_done'] + init_st['surv_active']
     node_samples = [(t_start, init_st['total_nodes'])]
@@ -280,7 +281,7 @@ def main():
     history = []
 
     def tick(first=False):
-        nonlocal prev_done, prev_surv, prev_cpu
+        nonlocal prev_valid, prev_done, prev_surv, prev_cpu
         now = time.time()
         st = collect_state()
         tot_n = st['total_nodes']
@@ -365,16 +366,17 @@ def main():
             print('\n' + msg, flush=True)
 
         cur_surv = st['surv_done'] + st['surv_active']
+        cur_valid = st['valid_pisots']
         should_notify = True
         alert_title = None
+        alert_prio = 'default'
         if args.ntfy_alerts_only:
-            should_notify = (not first) and (st['completed_tasks'] > prev_done or cur_surv > prev_surv or st['valid_pisots'] > 0)
-            if st['valid_pisots'] > 0:
-                alert_title = f"!!! VALID PISOT FOUND ({st['valid_pisots']}) !!!"
-            elif cur_surv > prev_surv:
-                alert_title = f"Pisot +{cur_surv - prev_surv} AM-GM Surv (Dead={st['dead_pisots']})"
-            elif st['completed_tasks'] > prev_done:
-                alert_title = f"Pisot Task Done ({st['completed_tasks']})"
+            # Strict alerts-only policy: ONLY ping ntfy on a newly discovered valid Pisot
+            should_notify = cur_valid > prev_valid
+            if should_notify:
+                alert_title = f"!!! VALID PISOT FOUND ({cur_valid}) !!!"
+                alert_prio = 'urgent'
+        prev_valid = cur_valid
         prev_done = st['completed_tasks']
         prev_surv = cur_surv
 
@@ -385,7 +387,7 @@ def main():
                 print(f'  [warn] telegram send failed: {e}', flush=True)
         if args.ntfy_topic and should_notify:
             try:
-                send_ntfy(args.ntfy_topic, msg, title=alert_title)
+                send_ntfy(args.ntfy_topic, msg, title=alert_title, priority=alert_prio)
             except Exception as e:
                 print(f'  [warn] ntfy send failed: {e}', flush=True)
 

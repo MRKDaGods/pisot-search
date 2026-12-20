@@ -23,6 +23,7 @@ notify() {
     "$NTFY_TOPIC" "$1" "$2" >/dev/null 2>&1 || true
 }
 
+fail_streak=0
 restarts=0
 echo "[$(date -u +%H:%M:%SZ)] Spot watchdog started for $VM_NAME ($ZONE), check=${CHECK_INTERVAL}s, budget=\$${MAX_BUDGET_USD}"
 
@@ -73,9 +74,14 @@ except Exception:
     restarts=$((restarts + 1))
     echo "[$(date -u +%H:%M:%SZ)] $VM_NAME preempted ($status, active=$act, cum=\$$cum). Restart #$restarts..."
     if gcloud compute instances start "$VM_NAME" --zone="$ZONE" --quiet; then
-      notify "GCP Spot Auto-Resumed (#$restarts)" "$VM_NAME was preempted ($act active tasks, cum=\$$cum). Restarted automatically; @reboot cron is resuming q_search."
+      fail_streak=0
+      echo "[$(date -u +%H:%M:%SZ)] Restart #$restarts succeeded; @reboot cron resuming q_search."
     else
-      echo "[$(date -u +%H:%M:%SZ)] Start failed (capacity/quota); will retry next cycle."
+      fail_streak=$((fail_streak + 1))
+      echo "[$(date -u +%H:%M:%SZ)] Start failed (streak=$fail_streak); will retry next cycle."
+      if [ "$fail_streak" -eq 3 ] || [ $((fail_streak % 10)) -eq 0 ]; then
+        notify "Watchdog FAILED ($VM_NAME)" "Failed to restart preempted $VM_NAME $fail_streak times in a row (capacity/quota error, cum=\$$cum). Manual check needed."
+      fi
     fi
   fi
 
