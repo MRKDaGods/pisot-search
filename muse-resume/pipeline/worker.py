@@ -266,7 +266,7 @@ def main():
         return None
 
     stop_requested = False
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+    with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
         while pending or active or in_flight:
             if not stop_requested:
                 _refill_active()

@@ -297,7 +297,8 @@ def bench_high_t_sample(t_list, cores, sample_sec=45, L=2):
         # Case B, delta=1: d = 2t + 3, ceiling = (4t - 2 - L) / 2
         ceil_num = 4 * t - 2 - L
         ceil_den = 2
-        # Quick 1-core calibration with max_nodes=200_000 to measure per-node speed at this t
+        # Quick 1-core calibration with max_nodes=200_000 (note: enum_q stops when ANY single
+        # level hits max_nodes, so nodes_total can be ~3-5x larger than max_nodes).
         env = os.environ.copy()
         env['ENUM_Q_MODE'] = 'B1'
         env['ENUM_Q_TRACE'] = '2'
@@ -306,12 +307,8 @@ def bench_high_t_sample(t_list, cores, sample_sec=45, L=2):
         p = subprocess.run([ENUM_Q, str(t), str(L), str(ceil_num), str(ceil_den), str(cal_nodes)],
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=env)
         dt_cal = max(time.perf_counter() - t0, 1e-3)
-        n_cal, _ = _parse_enum_stderr(p.stderr)
-        if n_cal == 0:
-            n_cal = cal_nodes
-        est_nps_1c = n_cal / dt_cal
-        # Pick target max_nodes per worker so each worker runs ~sample_sec seconds cleanly and reports exact nodes_total
-        target_max_nodes = max(500_000, int(est_nps_1c * sample_sec * 0.75))
+        # Scale cal_nodes directly by (sample_sec / dt_cal) — automatically accounts for nodes_total/max_nodes ratio!
+        target_max_nodes = max(100_000, int(cal_nodes * (sample_sec / dt_cal) * 0.85))
 
         t1 = time.perf_counter()
         def _one(_):
