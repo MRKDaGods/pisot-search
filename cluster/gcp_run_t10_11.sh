@@ -25,7 +25,8 @@ T_MIN="${T_MIN:-10}"
 T_MAX="${T_MAX:-11}"
 REPO_URL="${REPO_URL:-https://github.com/d-day/pisot-search.git}"
 NTFY_TOPIC="${NTFY_TOPIC:-pisot-search}"
-NTFY_INTERVAL="${NTFY_INTERVAL:-300}"
+NTFY_INTERVAL="${NTFY_INTERVAL:-10}"
+STATUS_GCS_URI="${STATUS_GCS_URI:-gs://pisot-search-status-982643161449/status.json}"
 MAX_BUDGET_USD="${MAX_BUDGET_USD:-8}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MAX_DURATION="$(python3 "$SCRIPT_DIR/gcp_budget_guard.py" --calc --machine-type "$MACHINE_TYPE" --budget-usd "$MAX_BUDGET_USD")"
@@ -50,6 +51,7 @@ else
     --image-project=ubuntu-os-cloud \
     --boot-disk-size=30GB \
     --boot-disk-type=hyperdisk-balanced \
+    --scopes=storage-rw \
     --quiet
   echo "=== Waiting 30s for SSH ==="
   sleep 30
@@ -85,8 +87,11 @@ notify() {
 
 notify 'GCP Pisot Started' '$MACHINE_TYPE ($WORKERS vCPUs, budget=\$$MAX_BUDGET_USD) started t=$T_MIN..$T_MAX exhaustive unit search (caps_mode=certified). Updates every 5m.'
 
-# Start 5-minute ntfy status watcher + in-VM budget/idle guard
-setsid python3 -u watch_status.py -i \"\$NTFY_INTERVAL\" --ntfy-topic \"\$NTFY_TOPIC\" \
+# Start 10-second live dashboard publisher + alerts-only ntfy + in-VM budget/idle guard
+setsid python3 -u watch_status.py -i \"\$NTFY_INTERVAL\" \
+  --gcs-uri \"$STATUS_GCS_URI\" \
+  --ntfy-topic \"\$NTFY_TOPIC\" --ntfy-alerts-only \
+  --hourly-usd 0.96 \
   </dev/null >> gcp_ntfy.log 2>&1 &
 WATCH_PID=\$!
 setsid python3 -u \"\$HOME/pisot-search/cluster/gcp_budget_guard.py\" --watch \

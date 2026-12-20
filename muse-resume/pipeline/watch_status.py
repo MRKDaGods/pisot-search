@@ -1,19 +1,49 @@
 #!/usr/bin/env python3
-"""Zero-token live progress watcher for the Stage-2 pipeline (Windows or Linux).
+"""Zero-token live progress watcher + self-refreshing dashboard publisher.
 
-Supports optional zero-token push notifications via Telegram Bot API or ntfy.sh.
+Supports:
+  - Live JSON status publishing (`--status-json`, `--gcs-uri`, `--gist-id`)
+    for the self-refreshing mobile dashboard (`docs/dashboard.html`) every 10s.
+  - Event-only or periodic push alerts via `ntfy.sh` (`--ntfy-topic`,
+    `--ntfy-alerts-only`) or Telegram.
 
 Usage:
-  python watch_status.py --once
-  python watch_status.py -i 300
-  python watch_status.py -i 300 --ntfy-topic <secret-topic>
-  TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... python watch_status.py -i 300 --telegram
+  python3 watch_status.py --once
+  python3 watch_status.py -i 10 --gcs-uri gs://pisot-search-status-982643161449/status.json --ntfy-topic pisot-search --ntfy-alerts-only
 """
-import argparse, glob, json, os, time, urllib.parse, urllib.request
+import argparse
+import glob
+import json
+import os
+import platform
+import shutil
+import subprocess
+import time
+import urllib.parse
+import urllib.request
+from fractions import Fraction
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(BASE, 'stage2_results.jsonl')
 CKPT_DIR = os.path.join(BASE, 'stage2_checkpoint')
+
+CLAIMED = [(22, 6, 9), (25, 9, 10), (28, 9, 12), (30, 11, 13), (32, 11, 13),
+           (34, 12, 14), (35, 13, 14), (36, 13, 15), (37, 14, 15)]
+
+
+def _l_cap(case, d):
+    for dmax, ca, cb in CLAIMED:
+        if d <= dmax:
+            return ca if case == 'A' else cb
+    return 60
+
+
+def _ceiling(case, t, delta, L):
+    return Fraction(4 * t + 2 * delta - (6 if case == 'A' else 4) - L, 2)
+
+
+def _degree_d(case, t, delta):
+    return 2 * t + delta + (3 if case == 'A' else 2)
 
 
 def _fmt_nodes(n):
@@ -26,12 +56,12 @@ def _fmt_nodes(n):
     return str(n)
 
 
-def format_snapshot():
+def collect_state():
     rows = []
     if os.path.exists(RESULTS):
         with open(RESULTS) as f:
             rows = [json.loads(l) for l in f if l.strip()]
-    new_rows = rows[357:]
+    done_keys = {(r['case'], r['t'], r['delta'], r['L']) for r in rows}
     tot_surv_done = sum(len(r.get('survivors', [])) for r in rows)
 
     cks = []
@@ -45,25 +75,63 @@ def format_snapshot():
     tot_nodes = sum(d.get('nodes_total', 0) for _, d in cks)
     tot_surv_active = sum(len(d.get('survivors', [])) for _, d in cks)
 
+    active_tasks = []
+    for _, d in cks:
+        done = d.get('subtasks_done', 0)
+        rem = len(d.get('queue', []))
+        tot = done + rem
+        pct = (100.0 * done / tot) if tot else 100.0
+        active_tasks.append({
+            'label': f"{d['case']}{d['t']} d{d['delta']} L{d['L']}",
+            'case': d['case'], 't': d['t'], 'delta': d['delta'], 'L': d['L'],
+            'done': done, 'total': tot, 'pct': round(pct, 1),
+            'nodes': d.get('nodes_total', 0),
+            'Q': d.get('Q_count', 0),
+            'surv': len(d.get('survivors', [])),
+        })
+
+    cov_by_t = []
+    for t in range(8, 14):
+        expected = 0
+        done_t = 0
+        for L in range(2, 61):
+            for case in ('A', 'B'):
+                for delta in (0, 1):
+                    deg = _degree_d(case, t, delta)
+                    if L <= _l_cap(case, deg) and _ceiling(case, t, delta, L) > 0 and deg <= 37:
+                        expected += 1
+                        if (case, t, delta, L) in done_keys:
+                            done_t += 1
+        cov_by_t.append({'t': t, 'deg': f'{2*t+2}-{2*t+4}', 'done': done_t, 'total': expected})
+
+    return {
+        'rows': rows,
+        'completed_tasks': len(rows),
+        'surv_done': tot_surv_done,
+        'surv_active': tot_surv_active,
+        'active_nodes': tot_nodes,
+        'active_tasks': active_tasks,
+        'coverage_by_t': cov_by_t,
+    }
+
+
+def format_snapshot(st=None):
+    if st is None:
+        st = collect_state()
+    rows = st['rows']
+    new_rows = rows[357:]
     lines = [
-        f'Done: {len(rows)} (+{len(new_rows)}) | {_fmt_nodes(tot_nodes)} nodes',
-        f'Surv: {tot_surv_done} done, {tot_surv_active} active',
+        f"Done: {st['completed_tasks']} (+{len(new_rows)}) | {_fmt_nodes(st['active_nodes'])} nodes",
+        f"Surv: {st['surv_done']} done, {st['surv_active']} active",
         '',
     ]
     for r in new_rows[-5:]:
         lines.append(
             f"NEW {r['case']}{r['t']} d{r['delta']} L{r['L']} s={len(r['survivors'])}"
         )
-    for _, d in cks:
-        done = d.get('subtasks_done', 0)
-        rem = len(d.get('queue', []))
-        tot = done + rem
-        pct = (100.0 * done / tot) if tot else 100.0
-        nd = _fmt_nodes(d.get('nodes_total', 0))
-        sv = len(d.get('survivors', []))
-        lines.append(
-            f"{d['case']}{d['t']} d{d['delta']} L{d['L']:<2d} {pct:4.0f}% {nd:>5s} s={sv}"
-        )
+    for a in st['active_tasks']:
+        nd = _fmt_nodes(a['nodes'])
+        lines.append(f"{a['label']:<11s} {a['pct']:4.0f}% {nd:>5s} s={a['surv']}")
     return '\n'.join(lines)
 
 
@@ -75,14 +143,45 @@ def send_telegram(token, chat_id, text):
         return json.loads(resp.read().decode('utf-8'))
 
 
-def send_ntfy(topic, text):
+def send_ntfy(topic, text, title=None):
     url = f'https://ntfy.sh/{urllib.parse.quote(topic)}'
-    title = f"Pisot [{time.strftime('%H:%M')}]"
+    t_str = title or f"Pisot [{time.strftime('%H:%M')}]"
     req = urllib.request.Request(
         url,
         data=text.encode('utf-8'),
-        headers={'Title': title},
+        headers={'Title': t_str},
         method='POST',
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return resp.status
+
+
+def upload_gcs(local_path, gcs_uri):
+    gcloud = shutil.which('gcloud') or os.path.expanduser('~/google-cloud-sdk/bin/gcloud')
+    if not (gcloud and os.path.exists(gcloud)):
+        return False
+    subprocess.run(
+        [gcloud, 'storage', 'cp', local_path, gcs_uri,
+         '--cache-control=no-cache, max-age=0', '--content-type=application/json', '--quiet'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False,
+    )
+    return True
+
+
+def upload_gist(payload_text, gist_id, token):
+    if not (gist_id and token):
+        return False
+    body = json.dumps({'files': {'pisot_status.json': {'content': payload_text}}}).encode('utf-8')
+    req = urllib.request.Request(
+        f'https://api.github.com/gists/{gist_id}',
+        data=body,
+        method='PATCH',
+        headers={
+            'Authorization': f'token {token}',
+            'Accept': 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+            'User-Agent': 'pisot-watch-status',
+        },
     )
     with urllib.request.urlopen(req, timeout=15) as resp:
         return resp.status
@@ -92,49 +191,123 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--once', action='store_true')
     ap.add_argument('-i', '--interval', type=int, default=300)
-    ap.add_argument('--telegram', action='store_true',
-                    help='send updates via Telegram (reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)')
-    ap.add_argument('--telegram-token-file', type=str, default='',
-                    help='optional file containing TELEGRAM_BOT_TOKEN')
-    ap.add_argument('--telegram-chat-id', type=str, default='',
-                    help='override TELEGRAM_CHAT_ID')
-    ap.add_argument('--ntfy-topic', type=str, default='',
-                    help='send updates via ntfy.sh/<topic>')
-    ap.add_argument('--delay-first', action='store_true',
-                    help='wait one interval before sending the first periodic update')
+    ap.add_argument('--telegram', action='store_true')
+    ap.add_argument('--telegram-token-file', type=str, default='')
+    ap.add_argument('--telegram-chat-id', type=str, default='')
+    ap.add_argument('--ntfy-topic', type=str, default='')
+    ap.add_argument('--ntfy-alerts-only', action='store_true',
+                    help='only send ntfy push when completed_tasks or survivor count increases')
+    ap.add_argument('--delay-first', action='store_true')
+    ap.add_argument('--status-json', type=str, default=os.path.join(BASE, 'status_live.json'),
+                    help='local path to write live dashboard JSON')
+    ap.add_argument('--gcs-uri', type=str, default='',
+                    help='optional GCS URI (e.g. gs://bucket/status.json) to overwrite every tick')
+    ap.add_argument('--gist-id', type=str, default='',
+                    help='optional GitHub Gist ID to PATCH in place (uses GITHUB_TOKEN)')
+    ap.add_argument('--hourly-usd', type=float, default=0.0,
+                    help='estimated hourly USD cost for dashboard display')
     args = ap.parse_args()
 
     tg_token = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
     if args.telegram_token_file and os.path.exists(args.telegram_token_file):
         tg_token = open(args.telegram_token_file).read().strip()
     tg_chat = (args.telegram_chat_id or os.environ.get('TELEGRAM_CHAT_ID', '')).strip()
+    gh_token = os.environ.get('GITHUB_TOKEN', '').strip()
 
-    def tick():
-        msg = format_snapshot()
-        print('\n' + msg, flush=True)
-        if args.telegram:
-            if not (tg_token and tg_chat):
-                print('  [warn] missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID', flush=True)
-            else:
-                try:
-                    send_telegram(tg_token, tg_chat, msg)
-                except Exception as e:
-                    print(f'  [warn] telegram send failed: {e}', flush=True)
-        if args.ntfy_topic:
+    t_start = time.time()
+    init_st = collect_state()
+    base_done = init_st['completed_tasks']
+    prev_done = base_done
+    prev_surv = init_st['surv_done'] + init_st['surv_active']
+    prev_nodes = init_st['active_nodes']
+    prev_ts = t_start
+    history = []
+
+    def tick(first=False):
+        nonlocal prev_done, prev_surv, prev_nodes, prev_ts
+        now = time.time()
+        st = collect_state()
+        dt = max(now - prev_ts, 1e-3)
+        dn = st['active_nodes'] - prev_nodes
+        nps = (dn / dt) if (not first and dn >= 0) else 0.0
+        prev_nodes = st['active_nodes']
+        prev_ts = now
+
+        if not first:
+            history.append({'ts': int(now), 'nps': round(nps, 1)})
+            if len(history) > 60:
+                del history[:-60]
+
+        elapsed = now - t_start
+        est_usd = (elapsed / 3600.0) * args.hourly_usd if args.hourly_usd > 0 else 0.0
+        payload = {
+            'updated_ts': int(now),
+            'updated_utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)),
+            'host': platform.node(),
+            'vcpus': os.cpu_count() or 1,
+            'elapsed_sec': round(elapsed, 1),
+            'est_usd': round(est_usd, 3),
+            'current_nps': round(nps, 1),
+            'completed_tasks': st['completed_tasks'],
+            'session_completed': max(0, st['completed_tasks'] - base_done),
+            'surv_done': st['surv_done'],
+            'surv_active': st['surv_active'],
+            'active_nodes': st['active_nodes'],
+            'coverage_by_t': st['coverage_by_t'],
+            'active_tasks': st['active_tasks'],
+            'history': history,
+        }
+        payload_text = json.dumps(payload)
+        if args.status_json:
+            tmp = args.status_json + '.tmp'
+            with open(tmp, 'w') as f:
+                f.write(payload_text)
+            os.replace(tmp, args.status_json)
+            if args.gcs_uri:
+                upload_gcs(args.status_json, args.gcs_uri)
+        if args.gist_id and gh_token:
             try:
-                send_ntfy(args.ntfy_topic, msg)
+                upload_gist(payload_text, args.gist_id, gh_token)
+            except Exception:
+                pass
+
+        msg = format_snapshot(st)
+        if args.once or not args.gcs_uri:
+            print('\n' + msg, flush=True)
+
+        cur_surv = st['surv_done'] + st['surv_active']
+        should_notify = True
+        alert_title = None
+        if args.ntfy_alerts_only:
+            should_notify = (not first) and (st['completed_tasks'] > prev_done or cur_surv > prev_surv)
+            if cur_surv > prev_surv:
+                alert_title = f"Pisot +{cur_surv - prev_surv} AM-GM Survivor!"
+            elif st['completed_tasks'] > prev_done:
+                alert_title = f"Pisot Task Done ({st['completed_tasks']})"
+        prev_done = st['completed_tasks']
+        prev_surv = cur_surv
+
+        if args.telegram and should_notify and tg_token and tg_chat:
+            try:
+                send_telegram(tg_token, tg_chat, msg)
+            except Exception as e:
+                print(f'  [warn] telegram send failed: {e}', flush=True)
+        if args.ntfy_topic and should_notify:
+            try:
+                send_ntfy(args.ntfy_topic, msg, title=alert_title)
             except Exception as e:
                 print(f'  [warn] ntfy send failed: {e}', flush=True)
 
     if args.once:
-        tick()
+        tick(first=True)
         return
     try:
         if args.delay_first:
             time.sleep(args.interval)
+        tick(first=True)
         while True:
-            tick()
             time.sleep(args.interval)
+            tick(first=False)
     except KeyboardInterrupt:
         print('\nStopped watcher.')
 

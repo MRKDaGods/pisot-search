@@ -25,6 +25,7 @@ muse-resume/pipeline/laptop_worker.log
 muse-resume/pipeline/watchdog.log
 muse-resume/pipeline/watchdog.pid
 muse-resume/pipeline/STOP_WATCHDOG
+muse-resume/pipeline/status_live.json
 muse-resume/pipeline/*.zip
 muse-resume/pipeline/stage2_results_shard*.jsonl
 cluster/pilot_results/

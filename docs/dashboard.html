@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Pisot Trace −2 · Live Search Dashboard</title>
+<style>
+  :root {
+    --bg: #0b1020; --card: #121a2f; --border: #1e2a4a;
+    --text: #e6edf7; --muted: #8ea0c2;
+    --accent: #38bdf8; --green: #34d399; --amber: #fbbf24; --red: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 14px; max-width: 780px; margin: 0 auto; line-height: 1.4;
+  }
+  header {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 14px; flex-wrap: wrap;
+  }
+  h1 { font-size: 1.15rem; font-weight: 700; letter-spacing: -0.01em; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 0.78rem; padding: 4px 10px; border-radius: 999px;
+    background: #16223d; border: 1px solid var(--border); color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.stale { background: var(--amber); }
+  .dot.err { background: var(--red); }
+
+  .kpis {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px;
+  }
+  @media (min-width: 560px) { .kpis { grid-template-columns: repeat(4, 1fr); } }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px 14px; margin-bottom: 12px;
+  }
+  .kpi { margin-bottom: 0; }
+  .kpi-label { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  .kpi-val { font-size: 1.35rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .kpi-sub { font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+
+  .sec-title {
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-size: 0.85rem; font-weight: 600; color: var(--muted); margin-bottom: 8px;
+  }
+  svg.chart { width: 100%; height: 120px; display: block; overflow: visible; }
+  .bar-row {
+    display: grid; grid-template-columns: 78px 1fr 78px; align-items: center;
+    gap: 8px; margin: 7px 0; font-size: 0.82rem; font-variant-numeric: tabular-nums;
+  }
+  .bar-track {
+    height: 10px; background: #0c1326; border-radius: 999px; overflow: hidden;
+    border: 1px solid var(--border);
+  }
+  .bar-fill { height: 100%; background: linear-gradient(90deg, #0ea5e9, #34d399); transition: width 0.4s ease; }
+  .bar-fill.done { background: var(--green); }
+  .task-row {
+    display: grid; grid-template-columns: 92px 1fr 115px; align-items: center;
+    gap: 8px; padding: 6px 0; border-top: 1px solid rgba(30,42,74,0.6);
+    font-size: 0.8rem; font-variant-numeric: tabular-nums;
+  }
+  .task-row:first-child { border-top: none; }
+  .surv-badge {
+    display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: 0.72rem;
+    background: rgba(251, 191, 36, 0.16); color: var(--amber); font-weight: 600;
+  }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  footer { font-size: 0.72rem; color: var(--muted); text-align: center; margin-top: 10px; }
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Pisot Trace −2 · Live Search</h1>
+      <div id="hostLine" style="font-size:0.78rem;color:var(--muted);margin-top:2px;">Connecting…</div>
+    </div>
+    <div class="pill"><span id="dot" class="dot"></span><span id="statusText">Loading</span></div>
+  </header>
+
+  <section class="kpis">
+    <div class="card kpi">
+      <div class="kpi-label">Throughput</div>
+      <div id="kpiNps" class="kpi-val">—</div>
+      <div id="kpiNodes" class="kpi-sub">0 nodes active</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">Completed</div>
+      <div id="kpiDone" class="kpi-val">—</div>
+      <div id="kpiDoneSub" class="kpi-sub">Stage-2 tasks</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">AM-GM Survivors</div>
+      <div id="kpiSurv" class="kpi-val">—</div>
+      <div id="kpiSurvSub" class="kpi-sub">done / active</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">Run Cost / Time</div>
+      <div id="kpiCost" class="kpi-val">—</div>
+      <div id="kpiElapsed" class="kpi-sub">—</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="sec-title">
+      <span>Throughput Sparkline (M nodes/s)</span>
+      <span id="chartMeta" class="mono">—</span>
+    </div>
+    <svg id="spark" class="chart" viewBox="0 0 400 110" preserveAspectRatio="none"></svg>
+  </section>
+
+  <section class="card">
+    <div class="sec-title">
+      <span>Coverage by Half-Degree t (caps_mode=certified)</span>
+      <span id="covMeta">t = 8..13</span>
+    </div>
+    <div id="covList"></div>
+  </section>
+
+  <section class="card">
+    <div class="sec-title">
+      <span>Active Checkpoints</span>
+      <span id="actMeta">0 active</span>
+    </div>
+    <div id="actList" style="color:var(--muted);font-size:0.82rem;">No active tasks</div>
+  </section>
+
+  <footer>
+    Auto-refreshes in place every 10s · <a href="https://github.com/d-day/pisot-search" style="color:var(--accent);text-decoration:none;">d-day/pisot-search</a>
+  </footer>
+
+<script>
+const DEFAULT_SRC = 'https://storage.googleapis.com/pisot-search-status-982643161449/status.json';
+const params = new URLSearchParams(location.search);
+const SRC = params.get('src') || DEFAULT_SRC;
+const POLL_MS = Math.max(3000, parseInt(params.get('ms') || '10000', 10));
+
+function fmtNodes(n) {
+  if (n >= 1e12) return (n / 1e12).toFixed(2) + 'T';
+  if (n >= 1e9)  return (n / 1e9).toFixed(2) + 'B';
+  if (n >= 1e6)  return (n / 1e6).toFixed(1) + 'M';
+  if (n >= 1e3)  return (n / 1e3).toFixed(0) + 'K';
+  return String(Math.round(n || 0));
+}
+function fmtDur(s) {
+  if (s < 60) return Math.round(s) + 's';
+  if (s < 3600) return (s / 60).toFixed(1) + 'm';
+  return (s / 3600).toFixed(2) + 'h';
+}
+
+function drawSpark(history) {
+  const svg = document.getElementById('spark');
+  const meta = document.getElementById('chartMeta');
+  if (!history || history.length < 2) {
+    svg.innerHTML = '<text x="200" y="58" text-anchor="middle" fill="#64748b" font-size="12">Collecting throughput samples…</text>';
+    meta.textContent = 'waiting for 2+ samples';
+    return;
+  }
+  const vals = history.map(h => (h.nps || 0) / 1e6);
+  const vmax = Math.max(0.1, ...vals) * 1.15;
+  const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+  meta.textContent = `peak ${Math.max(...vals).toFixed(2)}M · avg ${avg.toFixed(2)}M`;
+
+  const W = 400, H = 100, pad = 6;
+  const pts = vals.map((v, i) => {
+    const x = (i / (vals.length - 1)) * W;
+    const y = H - pad - (v / vmax) * (H - 2 * pad);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const area = `0,${H} ${pts.join(' ')} ${W},${H}`;
+  svg.innerHTML = `
+    <defs>
+      <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.45"/>
+        <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.02"/>
+      </linearGradient>
+    </defs>
+    <line x1="0" y1="${H-pad}" x2="${W}" y2="${H-pad}" stroke="#1e2a4a" stroke-width="1"/>
+    <polygon points="${area}" fill="url(#g)"/>
+    <polyline points="${pts.join(' ')}" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linejoin="round"/>
+  `;
+}
+
+function render(d) {
+  const ageSec = d.updated_ts ? Math.max(0, Math.round(Date.now() / 1000 - d.updated_ts)) : 999;
+  const dot = document.getElementById('dot');
+  const st = document.getElementById('statusText');
+  dot.className = 'dot ' + (ageSec <= 45 ? 'live' : 'stale');
+  st.textContent = ageSec <= 45 ? `LIVE · ${ageSec}s ago` : `STALE · ${fmtDur(ageSec)} ago`;
+
+  document.getElementById('hostLine').textContent =
+    `${d.host || 'worker'} · ${d.vcpus || '?'} vCPUs · ${d.updated_utc || ''}`;
+
+  const nps = d.current_nps || 0;
+  document.getElementById('kpiNps').textContent = (nps / 1e6).toFixed(2) + 'M/s';
+  document.getElementById('kpiNodes').textContent = `${fmtNodes(d.active_nodes || 0)} active nodes`;
+  document.getElementById('kpiDone').textContent = d.completed_tasks ?? '—';
+  document.getElementById('kpiDoneSub').textContent = `+${d.session_completed || 0} this session`;
+  document.getElementById('kpiSurv').textContent = `${d.surv_done || 0} + ${d.surv_active || 0}`;
+  document.getElementById('kpiSurvSub').textContent = 'completed + active';
+  document.getElementById('kpiCost').textContent =
+    d.est_usd != null ? '$' + d.est_usd.toFixed(2) : '$0.00';
+  document.getElementById('kpiElapsed').textContent =
+    d.elapsed_sec != null ? `elapsed ${fmtDur(d.elapsed_sec)}` : 'local';
+
+  drawSpark(d.history || []);
+
+  // Coverage by t
+  const covEl = document.getElementById('covList');
+  const cov = d.coverage_by_t || [];
+  covEl.innerHTML = cov.map(r => {
+    const pct = r.total ? (100 * r.done / r.total) : 100;
+    return `<div class="bar-row">
+      <div class="mono">t=${r.t} (d${r.deg})</div>
+      <div class="bar-track"><div class="bar-fill ${pct >= 99.9 ? 'done' : ''}" style="width:${pct.toFixed(1)}%"></div></div>
+      <div class="mono" style="text-align:right">${r.done}/${r.total}</div>
+    </div>`;
+  }).join('');
+
+  // Active tasks
+  const act = d.active_tasks || [];
+  document.getElementById('actMeta').textContent = `${act.length} active`;
+  const actEl = document.getElementById('actList');
+  if (!act.length) {
+    actEl.innerHTML = '<div style="color:var(--muted)">No active checkpoints</div>';
+  } else {
+    actEl.innerHTML = act.map(a => `
+      <div class="task-row">
+        <div class="mono" style="font-weight:600">${a.label}</div>
+        <div class="bar-track"><div class="bar-fill" style="width:${a.pct.toFixed(1)}%"></div></div>
+        <div class="mono" style="text-align:right">
+          ${a.pct.toFixed(0)}% · ${fmtNodes(a.nodes)} ${a.surv ? `<span class="surv-badge">s=${a.surv}</span>` : ''}
+        </div>
+      </div>`).join('');
+  }
+}
+
+async function poll() {
+  try {
+    const res = await fetch(`${SRC}?ts=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    render(await res.json());
+  } catch (e) {
+    document.getElementById('dot').className = 'dot err';
+    document.getElementById('statusText').textContent = 'Offline (' + e.message + ')';
+  }
+}
+
+poll();
+setInterval(poll, POLL_MS);
+</script>
+</body>
+</html>
